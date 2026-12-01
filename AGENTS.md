@@ -8,7 +8,7 @@ Antes de proponer (`/opsx:propose`) o implementar (`/opsx:apply`) cualquier mód
 
 1. `docs/architecture.md`: Define la topología exacta, esquemas de MongoDB, contratos GraphQL/RabbitMQ/FastAPI, máquina de estados y algoritmos.
 2. `docs/ENUNCIADO.md`: Consigna oficial de la cátedra.
-3. `docs/design/` *(solo para el desarrollo de `frontend/`)*: Capturas exportadas desde Figma y especificaciones visuales (`tokens.md` si existe) que definen el diseño exacto de la interfaz.
+3. `docs/design/` *(solo para el desarrollo de `frontend/`)*: Capturas exportadas desde Figma y especificaciones visuales (`pautas-de-diseno.md`) que definen el diseño exacto de la interfaz.
 
 ## 2. Stack Tecnológico Cerrado (Prohibido Agregar Herramientas Externas)
 

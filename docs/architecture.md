@@ -308,7 +308,7 @@ type Mutation {
 ```
 
 ### Referencia Visual (`docs/design/`) y Flujo de Implementación Frontend
-* **Fuente visual:** Antes de maquetar `frontend/`, se deben revisar las pantallas exportadas desde Figma en `docs/design/` (Home/Catálogo, Estado *Cold Start*, Detalle de Película + Reseñas, Chat Cinéfilo y Vista `/audit`) junto con `docs/design/tokens.md` (paleta de colores y tipografía).
+* **Fuente visual:** Antes de maquetar `frontend/`, se deben revisar las pantallas exportadas desde Figma en `docs/design/` (Home/Catálogo, Estado *Cold Start*, Detalle de Película + Reseñas, Chat Cinéfilo y Vista `/audit`) junto con `docs/design/pautas-de-diseno.md` (paleta de colores y tipografía).
 * **Subfase `05a-frontend-ui`:** Implementar la interfaz responsiva en React + Tailwind CSS replicando fielmente los mockups de `docs/design/` con datos mockeados cuyos campos coincidan exactamente con los tipos `UserProfile`, `MovieSummary`, `MovieDetail`, `Review` y `AuditSummary` del schema GraphQL.
 * **Subfase `05b-frontend-graphql`:**
   * Conectar Apollo Client a `VITE_GRAPHQL_URL` (`http://localhost:4000/graphql`).
