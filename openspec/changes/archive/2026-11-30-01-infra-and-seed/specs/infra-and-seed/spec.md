@@ -1,0 +1,40 @@
+## Purpose
+
+Establece y valida la infraestructura fundacional de contenedores, aislamiento de red, persistencia de datos, broker de mensajería y entorno de análisis exploratorio para el catálogo crudo de DCIC-Flix26.
+
+## ADDED Requirements
+
+### Requirement: Aislamiento de Redes y Topología Docker
+El sistema SHALL orquestar los servicios mediante Docker Compose declarando exactamente dos redes puente independientes: `public_net` para servicios de acceso público e `internal_net` para persistencia, broker y comunicación interna entre microservicios.
+
+#### Scenario: Contenedores conectados a la red interna
+- **WHEN** se inicia el stack de infraestructura base mediante Docker Compose
+- **THEN** los servicios `mongodb` y `rabbitmq` se ejecutan exclusivamente en la red `internal_net` y `public_net` permanece definida para los futuros servicios públicos.
+
+### Requirement: Persistencia y Healthcheck de MongoDB
+El servicio `mongodb` SHALL utilizar la imagen oficial de MongoDB de Docker Hub, montar un volumen persistente para `/data/db`, exponer un healthcheck operativo y aprovisionar la base de datos `dcic_flix` durante el primer arranque.
+
+#### Scenario: Verificación de estado saludable y persistencia de MongoDB
+- **WHEN** el contenedor de MongoDB finaliza su inicio
+- **THEN** el comando de healthcheck basado en `mongosh` reporta estado `healthy` y los datos residen en el volumen nombrado correspondiente.
+
+### Requirement: Persistencia y Healthcheck de RabbitMQ
+El servicio `rabbitmq` SHALL utilizar la imagen oficial `rabbitmq:4-management`, montar un volumen persistente para `/var/lib/rabbitmq` y disponer de un healthcheck activo.
+
+#### Scenario: Verificación de estado saludable de RabbitMQ
+- **WHEN** el contenedor de RabbitMQ inicia sus procesos
+- **THEN** el comando de healthcheck basado en `rabbitmq-diagnostics ping` reporta estado `healthy`.
+
+### Requirement: Carga Semilla de Colecciones Crudas
+El script de inicialización montado en `/docker-entrypoint-initdb.d/` SHALL importar las colecciones crudas `movies` (~20.000 documentos) y `reviews` (~61.000 documentos) en la base de datos `dcic_flix` sin pérdida de registros ni alteraciones destructivas, creando los índices iniciales por `title`, `year`, `movie_id` y `user_id`.
+
+#### Scenario: Inicialización exitosa de base de datos semilla
+- **WHEN** MongoDB arranca por primera vez sin datos previos
+- **THEN** se crean las colecciones `movies` y `reviews` en `dcic_flix` con la cantidad total esperada de documentos e índices requeridos.
+
+### Requirement: Entorno de Exploración Analítica de Datos Crudos
+El sistema SHALL proveer un script de exploración en `scripts/` que permita inspeccionar los documentos crudos de `movies` y `reviews`, identificando anomalías estructurales de tipos, formatos Extended JSON, runtimes no numéricos o negativos, años inválidos y valores nulos antes de la fase de curación.
+
+#### Scenario: Detección y documentación de inconsistencias de datos
+- **WHEN** se ejecuta el análisis exploratorio sobre los conjuntos crudos
+- **THEN** se cuantifican y documentan los patrones corruptos específicos que deben ser subsanados en el agente de curación.
