@@ -1,0 +1,15 @@
+{
+  "name": "dcic-flix-ingestion-worker",
+  "version": "1.0.0",
+  "description": "Worker de ingesta asincrónica desde RabbitMQ hacia MongoDB para DCIC-Flix26",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "dependencies": {
+    "amqplib": "^0.10.5",
+    "mongoose": "^8.12.1",
+    "zod": "^3.24.2"
+  }
+}

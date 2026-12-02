@@ -38,6 +38,51 @@ services:
       retries: 5
       start_period: 20s
 
+  graphql-api:
+    build:
+      context: ./services/graphql-api
+    container_name: graphql-api
+    restart: unless-stopped
+    environment:
+      GRAPHQL_PORT: 4000
+      MONGO_URI: ${MONGO_URI:-mongodb://mongodb:27017/dcic_flix}
+      RABBITMQ_URL: ${RABBITMQ_URL:-amqp://guest:guest@rabbitmq:5672}
+      RECOMMENDER_URL: ${RECOMMENDER_URL:-http://recommender:8000}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+    ports:
+      - "${GRAPHQL_PORT:-4000}:4000"
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - public_net
+      - internal_net
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:4000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  ingestion-worker:
+    build:
+      context: ./services/ingestion-worker
+    container_name: ingestion-worker
+    restart: unless-stopped
+    environment:
+      MONGO_URI: ${MONGO_URI:-mongodb://mongodb:27017/dcic_flix}
+      RABBITMQ_URL: ${RABBITMQ_URL:-amqp://guest:guest@rabbitmq:5672}
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - internal_net
+
 networks:
   public_net:
     driver: bridge
