@@ -31,7 +31,8 @@ No instales ni introduzcas bases de datos, brokers, ORMs o frameworks fuera de l
    * `ingestion-worker` debe usar confirmación manual (`channel.ack`) recién después de confirmar la escritura en MongoDB.
 3. **Baja Latencia en Recomendaciones (< 100 ms):**
    * Está **prohibido** entrenar modelos o calcular matrices de similitud dentro de un endpoint HTTP de FastAPI.
-   * Toda indexación (Baseline IMDb, `CountVectorizer` + similitud coseno con re-ranking híbrido, y SVD con `scikit-surprise`) debe precomputarse en memoria al recibir `catalog.cleaned` (o en *warm start* si `curationCompleted` ya es `true`).
+   * Toda indexación (Baseline IMDb, TF-IDF + similitud coseno con re-ranking híbrido, y SVD con `scikit-surprise`) se precomputa en segundo plano al recibir `catalog.cleaned` y se persiste en MongoDB (`recs_*`). En *warm start* con artefactos vigentes se cargan en memoria **sin reentrenar**.
+   * `status: "READY"` lo escribe únicamente `recommender`, después de construir y persistir.
 4. **Fidelidad al Diseño Visual (`docs/design/`):**
    * Al implementar el frontend, inspeccionar obligatoriamente todas las capturas PNG ubicadas en `docs/design/` antes de generar componentes.
    * Utilizar nombres de propiedades en los *mocks* iniciales que coincidan 1:1 con los tipos definidos en el schema GraphQL de `docs/architecture.md`.

@@ -37,7 +37,7 @@ Dentro de internal_net:
 | **`graphql-api`** | **Servidor GraphQL** (`@apollo/server` + Express) sobre Node.js + Mongoose + `amqplib` + Vercel AI SDK | `public_net`, `internal_net` | **Único API Gateway**. Sus resolvers sirven catálogo, perfiles de usuario, auditoría y estado desde MongoDB; delegan recomendaciones por HTTP a `recommender`; publican interacciones en RabbitMQ; resuelven LLM de UI (traducción / chat). |
 | **`ingestion-worker`** | Node.js + `amqplib` + Mongoose | `internal_net` | Consumidor asincrónico de `user.interactions`. Persiste votos/comentarios en MongoDB con confirmación manual (`ack`) post-escritura. |
 | **`curation-agent`** | Node.js + MCP (`@modelcontextprotocol/sdk`) + driver `mongodb` + `amqplib` + Vercel AI SDK (`ai`, `@ai-sdk/google`, `zod`) | `internal_net` | Ejecuta el saneamiento inicial (reglas determinísticas + Gemini para imputación de ratings) a través de su **propio servidor MCP interno**, que accede directo a MongoDB; genera la auditoría y emite `catalog.cleaned` en RabbitMQ. Es un proceso que termina al finalizar. Sin puertos expuestos. |
-| **`recommender`** | Python + FastAPI + `pandas` + `scikit-learn` + `scikit-surprise` | `internal_net` | Motor de recomendaciones desacoplado. Precomputa índices en RAM al recibir `catalog.cleaned` (o en *warm start*). Responde en **< 100 ms**. |
+| **`recommender`** | Python + FastAPI + `pandas` + `scikit-learn` + `scikit-surprise` | `internal_net` | Motor de recomendaciones desacoplado. Precomputa los resultados al recibir `catalog.cleaned`, los persiste en MongoDB y en *warm start* los carga sin reentrenar. Responde en **< 100 ms**. Sin puertos expuestos. |
 | **`frontend`** | SPA Web (React + Tailwind CSS) + Apollo Client | `public_net` | Interfaz de usuario responsiva basada en los mockups de `docs/design/`. **Restricción mandatoria:** aislado en `public_net`, sin conectividad ni resolución DNS hacia `mongodb` o `rabbitmq`. |
 
 ---
@@ -118,6 +118,8 @@ Base de datos: `dcic_flix`
    * `curationCompleted`: `Boolean`
    * `updatedAt`: `ISODate`
 
+6. **`recs_similar`, `recs_user`, `recs_meta` (Artefactos del `recommender`):** resultados precomputados y sus metadatos; ver sección 6.
+
 ---
 
 ## 3. Contratos de Mensajería (RabbitMQ)
@@ -141,7 +143,7 @@ Todas las colas se declaran con `durable: true` y los mensajes se publican con `
      ```
 2. **Cola `catalog.cleaned` (Notificación de saneamiento finalizado):**
    * **Productor:** `curation-agent` (al finalizar todas las reglas y guardar `audit_logs`; lo republica si arranca con `curationCompleted: true` y `status: "INDEXING"`, por lo que el consumidor debe tolerar duplicados).
-   * **Consumidor:** `recommender` (dispara la carga en memoria y entrenamiento/indexación).
+   * **Consumidor:** `recommender` (hace `ack` al recibirlo y dispara la construcción en un hilo aparte; ignora duplicados cuando ya está construyendo o sus resultados están vigentes).
    * **Payload JSON:** `{ "event": "CATALOG_CLEANED", "timestamp": "ISODate" }`
 
 ---
@@ -153,10 +155,14 @@ Todas las colas se declaran con `durable: true` y los mensajes se publican con `
   2. `curation-agent` verifica `system_state`, establece `status: "CLEANING"` y ejecuta el saneamiento sobre las colecciones crudas hacia `*_clean`.
   3. Mientras `status != "READY"`, `graphql-api` lee el catálogo desde `movies` y `reviews` (con resolvers defensivos ante tipos corruptos) para permitir navegación y lectura de sinopsis/reseñas en el `frontend`, pero bloquea recomendaciones y nuevas mutaciones.
   4. Al terminar, `curation-agent` marca `curationCompleted: true`, `status: "INDEXING"` y publica `catalog.cleaned`.
-  5. `recommender` recibe el evento, precomputa sus índices/matrices en RAM y actualiza `system_state` a `status: "READY"`.
+  5. `recommender` recibe el evento, construye sus resultados (baseline, similares y personalizadas), los **persiste en MongoDB** y recién entonces escribe `status: "READY"`. Mientras construye, el estado sigue en `INDEXING`. Es el único servicio que escribe `READY`.
 * **Arranque en Caliente (*Warm Start* — `curationCompleted: true`):**
   1. `curation-agent` lee `system_state`, comprueba `curationCompleted === true` y finaliza de inmediato sin re-ejecutar reglas ni gastar tokens de Gemini (si `status` sigue en `INDEXING`, antes republica `catalog.cleaned`).
-  2. `recommender` comprueba al iniciar que `curationCompleted === true`, carga `movies_clean` y `reviews_clean` desde MongoDB, reconstruye sus estructuras en RAM y confirma `status: "READY"`.
+  2. `recommender` comprueba el *fingerprint* de sus artefactos (`completedAt` de `audit_logs.summary` + cantidad y `max(updatedAt)` de `reviews_clean`). Si está vigente, los **carga en RAM en pocos segundos sin reentrenar** (el enunciado prohíbe repetir la barrida inicial).
+  3. Si solo cambiaron las reseñas, carga y sirve los artefactos persistidos y reentrena lo colaborativo en segundo plano, sin abandonar `READY`.
+  4. Si faltan, están incompletos o son de otra curación, el estado queda en `INDEXING` mientras reconstruye todo.
+  5. Si arranca con `curationCompleted: true` y `status: "INDEXING"`, construye sin esperar el evento.
+* **Salud:** `GET /health` del `recommender` responde mientras el proceso viva (no espera a `READY`, para no trabar `docker compose up`) e informa su estado interno.
 
 ---
 
@@ -183,24 +189,32 @@ El agente opera con **arquitectura híbrida (determinística + semántica)** y *
 
 ## 6. Estrategia Algorítmica del Motor de Recomendaciones (`recommender`)
 
-Implementado en **Python + FastAPI** (`pandas`, `scikit-learn`, `scikit-surprise`). Todo cálculo matricial ocurre únicamente en background al indexar; los endpoints HTTP leen estructuras precomputadas en RAM para garantizar **latencia < 100 ms**.
+Implementado en **Python + FastAPI** (`pandas`, `numpy`, `scikit-learn`, `scikit-surprise`). Todo cálculo matricial ocurre en segundo plano; los endpoints HTTP leen estructuras precomputadas en RAM (más una consulta indexada) para garantizar **latencia < 100 ms**. Los parámetros se justifican con mediciones en el `design.md` del change `04-recommender-service`.
 
 1. **Nivel 0 — Baseline Ponderado de IMDb (Cold-Start de Usuario):**
-   * Aplicado cuando el `user_id` seleccionado no posee reseñas previas en `reviews_clean`.
-   * Fórmula: $WR = \frac{v}{v+m}R + \frac{m}{v+m}C$, donde $R$ es `imdb.rating`, $v$ es `imdb.votes`, $C$ el promedio global del catálogo y $m$ el percentil 85 de votos. Evita que películas con un solo voto de 5 estrellas dominen el ranking.
+   * Aplicado cuando el `user_id` no posee reseñas en `reviews_clean`.
+   * Fórmula: $WR = \frac{v}{v+m}R + \frac{m}{v+m}C$, donde $R$ es `imdb.rating`, $v$ es `imdb.votes`, $C$ el promedio global y $m$ el percentil 85 de votos.
+   * Las películas sin `imdb.rating` o sin `imdb.votes` (> 0) quedan fuera del ranking y del cálculo de $C$ y $m$.
 2. **Nivel 1 y 2 — Filtrado Híbrido Basado en Contenido en 2 Etapas (*Retrieval + Re-ranking*) para "Películas similares":**
-   * **Preparación:** Construcción de una *metadata soup* por película normalizando nombres de `directors` y `cast` sin espacios (`"Todd Phillips"` $\rightarrow$ `"toddphillips"`), combinados con `genres` y `plot`.
-   * **Etapa 1 (Retrieval):** Vectorización con `CountVectorizer(ngram_range=(1, 2), stop_words='english')` (o `TfidfVectorizer`) y cálculo de similitud por coseno por bloques para extraer los Top-40 candidatos sin almacenar una matriz densa de $20k \times 20k$ en RAM.
-   * **Etapa 2 (Re-ranking):** Reordenamiento de candidatos ponderando afinidad temática con calidad comunitaria:
-     $$\text{hybrid\_score} = \text{cosine\_sim} \times \text{weighted\_rating}$$
-   * Se persiste en un diccionario en memoria `similar_cache[movie_id] -> Top-12`.
+   * **Preparación:** *metadata soup* con `directors`, `cast` y `genres` como tokens sin espacios (`"Todd Phillips"` $\rightarrow$ `"toddphillips"`) más `plot`.
+   * **Etapa 1 (Retrieval):** `TfidfVectorizer(ngram_range=(1, 2), stop_words='english', min_df=2, max_features=60000)` y coseno por bloques de 500 filas para extraer los Top-40 candidatos, excluyendo la propia película, sin materializar nunca una matriz densa.
+   * **Etapa 2 (Re-ranking):** $\text{hybrid\_score} = \text{cosine\_sim} \times WR/10$ (sin WR se usa $C$). Se guarda el Top-30.
 3. **Nivel 3 — Filtrado Colaborativo (SVD con `scikit-surprise`) para "Recomendadas para vos":**
-   * Entrenamiento de modelo **SVD** sobre la matriz `(user_id, movie_id, rating)` de `reviews_clean`, excluyendo las reseñas anónimas (`user_id` vacío).
-   * Precomputación en RAM del Top-12 de películas no vistas con mayor rating predicho para cada usuario activo (`user_recs_cache[user_id]`), con fallback automático al Nivel 0 si el usuario no tiene historial.
-4. **Endpoints internos FastAPI (red `internal_net`, puerto `8000`):**
+   * `SVD(n_factors=100, n_epochs=40, reg_all=0.02, random_state=42)` sobre `(user_id, movie_id, rating)` de `reviews_clean`, excluyendo las reseñas anónimas.
+   * Candidatas: películas con al menos 10 reseñas con usuario. Predicción vectorizada con `numpy` ($\mu + b_u + b_i + p_u q_i^T$), excluyendo lo ya visto. Top-30 por usuario, con *fallback* al Nivel 0.
+   * **Re-ranking de variedad:** se ordena por $\mu + b_u + 0.5\,b_i + p_u q_i^T$; restar la mitad del sesgo de película sube la cobertura del Top-12 de 30 % a 52 % y baja el solapamiento entre usuarios (Jaccard) de 0,25 a 0,07 (`docs/recommender-evaluation.md`).
+4. **Persistencia de artefactos (única fuente de verdad: MongoDB, sin volúmenes extra):**
+   * `recs_similar`: `{ _id: movie_id, ids: [...] }`
+   * `recs_user`: `{ _id: user_id, ids: [...], strategy: "svd" }`
+   * `recs_meta`: `{ _id: "current", schemaVersion, fingerprint: { curationCompletedAt, reviewsCount, reviewsMaxUpdatedAt }, builtAt, counts, baseline, metrics }`
+5. **Votos nuevos:**
+   * Cada request de usuario filtra lo que ya calificó (consulta indexada a `reviews_clean` por `user_id`).
+   * Cada `RETRAIN_INTERVAL_MIN` (por defecto 10), solo si cambió la cantidad o `max(updatedAt)` de `reviews_clean` (así un cambio de voto también cuenta), se reentrena lo colaborativo en segundo plano, con intercambio atómico en RAM y actualización de los artefactos.
+6. **Endpoints internos FastAPI (red `internal_net`, puerto `8000`, sin publicar):**
    * `GET /health`
    * `GET /recommendations/user/{user_id}?limit=12`
    * `GET /recommendations/similar/{movie_id}?limit=12`
+   * Respuesta única: `{ "movie_ids": [...], "strategy": "svd" | "baseline" | "content" }`; `limit` acotado a 30. Usuario o película desconocidos responden 200 (baseline o lista vacía).
 
 ---
 
