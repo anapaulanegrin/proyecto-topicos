@@ -20,6 +20,7 @@ services:
   rabbitmq:
     image: rabbitmq:4-management
     container_name: rabbitmq
+    hostname: rabbitmq
     restart: unless-stopped
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-guest}
@@ -75,6 +76,24 @@ services:
     environment:
       MONGO_URI: ${MONGO_URI:-mongodb://mongodb:27017/dcic_flix}
       RABBITMQ_URL: ${RABBITMQ_URL:-amqp://guest:guest@rabbitmq:5672}
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - internal_net
+
+  curation-agent:
+    build:
+      context: ./services/curation-agent
+    container_name: curation-agent
+    restart: on-failure
+    environment:
+      MONGO_URI: ${MONGO_URI:-mongodb://mongodb:27017/dcic_flix}
+      RABBITMQ_URL: ${RABBITMQ_URL:-amqp://guest:guest@rabbitmq:5672}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
     depends_on:
       mongodb:
         condition: service_healthy

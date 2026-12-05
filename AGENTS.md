@@ -17,7 +17,7 @@ No instales ni introduzcas bases de datos, brokers, ORMs o frameworks fuera de l
 * **Infraestructura:** Docker Compose con imágenes oficiales de Docker Hub para `mongo` y `rabbitmq:4-management`.
 * **Servidor GraphQL (API Gateway):** GraphQL con Apollo Server (`@apollo/server`) sobre Node.js + Express, utilizando Mongoose (lecturas MongoDB), `amqplib` (publicación en RabbitMQ) y Vercel AI SDK (`ai`, `@ai-sdk/google`, `zod`) dentro de sus resolvers.
 * **Worker de Ingesta:** Node.js + `amqplib` + Mongoose.
-* **Agente de Curación:** Node.js + MCP (`@modelcontextprotocol/sdk`) + Vercel AI SDK (`ai`, `@ai-sdk/google`, `zod`).
+* **Agente de Curación:** Node.js + MCP (`@modelcontextprotocol/sdk`, servidor MCP propio dentro del servicio, con acceso directo a MongoDB) + driver `mongodb` + `amqplib` + Vercel AI SDK (`ai`, `@ai-sdk/google`, `zod`). `graphql-api` no participa de la curación.
 * **Motor de Recomendaciones:** Python 3.11+ + FastAPI + Uvicorn + Pydantic + `pymongo` + `pika` + `pandas` + `numpy` + `scikit-learn` + `scikit-surprise`.
 * **Frontend:** React + Tailwind CSS + Apollo Client (sin conexiones directas a bases de datos ni claves API de LLM en el cliente).
 

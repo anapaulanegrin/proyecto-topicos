@@ -1,0 +1,19 @@
+{
+  "name": "dcic-flix-curation-agent",
+  "version": "1.0.0",
+  "description": "Agente de curación de datos (MCP + reglas + Gemini) para DCIC-Flix26",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@ai-sdk/google": "^1.2.15",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "ai": "^4.3.16",
+    "amqplib": "^0.10.5",
+    "mongodb": "^6.15.0",
+    "zod": "^3.25.0"
+  }
+}
