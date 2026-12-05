@@ -12,15 +12,20 @@ El sistema se orquesta íntegramente mediante un único `docker-compose.yml` con
 
 ```text
 [ Navegador ] ──► [ frontend ] ──(public_net)──► [ graphql-api ] ──► [ Nube Google: Gemini API ]
-                                                        │
-                                                 (internal_net)
-                                                        │
-                     ┌──────────────┬───────────────┬───┴──────────┐
-                     ▼              ▼               ▼              ▼
-                [ mongodb ]   [ rabbitmq ]   [ recommender ]  [ curation-agent ]
-                                    │                                │
-                                    ▼                                ▼
-                            [ ingestion-worker ]          [ Nube Google: Gemini API ]
+
+Dentro de internal_net:
+
+  [ graphql-api ]      ──► [ mongodb ]  (lecturas)
+  [ graphql-api ]      ──► [ rabbitmq ]  (publica user.interactions)
+  [ graphql-api ]      ──► [ recommender ]  (HTTP)
+
+  [ rabbitmq ]         ──► [ ingestion-worker ] ──► [ mongodb ]
+
+  [ curation-agent ]   ──► [ mongodb ]  (vía su servidor MCP interno)
+  [ curation-agent ]   ──► [ rabbitmq ]  (publica catalog.cleaned)
+  [ curation-agent ]   ──► [ Nube Google: Gemini API ]
+
+  [ rabbitmq ]         ──► [ recommender ] ──► [ mongodb ]
 ```
 
 ### Inventario de servicios
@@ -31,7 +36,7 @@ El sistema se orquesta íntegramente mediante un único `docker-compose.yml` con
 | **`rabbitmq`** | `rabbitmq:4-management` (oficial) | `internal_net` | Message broker con colas durables (`durable: true`). Absorbe ráfagas de interacciones y coordina la transición de catálogo limpio. Con `healthcheck`. |
 | **`graphql-api`** | **Servidor GraphQL** (`@apollo/server` + Express) sobre Node.js + Mongoose + `amqplib` + Vercel AI SDK | `public_net`, `internal_net` | **Único API Gateway**. Sus resolvers sirven catálogo, perfiles de usuario, auditoría y estado desde MongoDB; delegan recomendaciones por HTTP a `recommender`; publican interacciones en RabbitMQ; resuelven LLM de UI (traducción / chat). |
 | **`ingestion-worker`** | Node.js + `amqplib` + Mongoose | `internal_net` | Consumidor asincrónico de `user.interactions`. Persiste votos/comentarios en MongoDB con confirmación manual (`ack`) post-escritura. |
-| **`curation-agent`** | Node.js + MCP + Vercel AI SDK (`@ai-sdk/google`) | `internal_net` | Ejecuta el saneamiento inicial (reglas determinísticas + Gemini para imputación de ratings), genera la auditoría y emite `catalog.cleaned` en RabbitMQ. |
+| **`curation-agent`** | Node.js + MCP (`@modelcontextprotocol/sdk`) + driver `mongodb` + `amqplib` + Vercel AI SDK (`ai`, `@ai-sdk/google`, `zod`) | `internal_net` | Ejecuta el saneamiento inicial (reglas determinísticas + Gemini para imputación de ratings) a través de su **propio servidor MCP interno**, que accede directo a MongoDB; genera la auditoría y emite `catalog.cleaned` en RabbitMQ. Es un proceso que termina al finalizar. Sin puertos expuestos. |
 | **`recommender`** | Python + FastAPI + `pandas` + `scikit-learn` + `scikit-surprise` | `internal_net` | Motor de recomendaciones desacoplado. Precomputa índices en RAM al recibir `catalog.cleaned` (o en *warm start*). Responde en **< 100 ms**. |
 | **`frontend`** | SPA Web (React + Tailwind CSS) + Apollo Client | `public_net` | Interfaz de usuario responsiva basada en los mockups de `docs/design/`. **Restricción mandatoria:** aislado en `public_net`, sin conectividad ni resolución DNS hacia `mongodb` o `rabbitmq`. |
 
@@ -104,7 +109,8 @@ Base de datos: `dcic_flix`
      }
      ```
    * **Documentos de Detalle (`audit_details`):**
-     `{ entityType: "MOVIE" | "REVIEW", entityId: String, category: String, before: Mixed, after: Mixed, justification: String }`
+     `{ entityType: "MOVIE" | "REVIEW", entityId: String, category: String, before: Mixed, after: Mixed, justification: String, createdAt: ISODate }`
+     * `category` pertenece a una lista cerrada: `MOVIE_DEDUP`, `YEAR_RUNTIME`, `GENRES`, `IMDB_TITLE`, `SPAM_REVIEW`, `DATE`, `ORPHAN_REVIEW`, `USER_ANONYMIZED`, `DUPLICATE_VOTE`, `RATING_CAST`, `RATING_LLM`, `RATING_UNRESOLVED`.
 
 5. **`system_state` (Coordinación de Ciclo de Vida):**
    * `_id: "lifecycle"`
@@ -134,7 +140,7 @@ Todas las colas se declaran con `durable: true` y los mensajes se publican con `
      }
      ```
 2. **Cola `catalog.cleaned` (Notificación de saneamiento finalizado):**
-   * **Productor:** `curation-agent` (al finalizar todas las reglas y guardar `audit_logs`).
+   * **Productor:** `curation-agent` (al finalizar todas las reglas y guardar `audit_logs`; lo republica si arranca con `curationCompleted: true` y `status: "INDEXING"`, por lo que el consumidor debe tolerar duplicados).
    * **Consumidor:** `recommender` (dispara la carga en memoria y entrenamiento/indexación).
    * **Payload JSON:** `{ "event": "CATALOG_CLEANED", "timestamp": "ISODate" }`
 
@@ -149,28 +155,29 @@ Todas las colas se declaran con `durable: true` y los mensajes se publican con `
   4. Al terminar, `curation-agent` marca `curationCompleted: true`, `status: "INDEXING"` y publica `catalog.cleaned`.
   5. `recommender` recibe el evento, precomputa sus índices/matrices en RAM y actualiza `system_state` a `status: "READY"`.
 * **Arranque en Caliente (*Warm Start* — `curationCompleted: true`):**
-  1. `curation-agent` lee `system_state`, comprueba `curationCompleted === true` y finaliza de inmediato sin re-ejecutar reglas ni gastar tokens de Gemini.
+  1. `curation-agent` lee `system_state`, comprueba `curationCompleted === true` y finaliza de inmediato sin re-ejecutar reglas ni gastar tokens de Gemini (si `status` sigue en `INDEXING`, antes republica `catalog.cleaned`).
   2. `recommender` comprueba al iniciar que `curationCompleted === true`, carga `movies_clean` y `reviews_clean` desde MongoDB, reconstruye sus estructuras en RAM y confirma `status: "READY"`.
 
 ---
 
 ## 5. Estrategia del Agente de Curación (`curation-agent`)
 
-El agente opera con **arquitectura híbrida (determinística + semántica)** usando herramientas MCP sobre `graphql-api` y **Vercel AI SDK + Gemini** (`GEMINI_API_KEY`):
+El agente opera con **arquitectura híbrida (determinística + semántica)** y **Vercel AI SDK + Gemini** (`GEMINI_API_KEY`). Tiene su **propio servidor MCP interno** (transporte stdio, lanzado como proceso hijo del agente), que habla directamente con MongoDB por `internal_net`; el agente, como cliente MCP, lee y escribe la base únicamente a través de esas herramientas. `graphql-api` no participa de la curación. El detalle normativo de cada regla está en la spec `curation-agent` de OpenSpec.
 
 1. **Fase 1 — Reglas Determinísticas (en orden estricto de integridad):**
-   * **R1 Deduplicación de películas:** Agrupar por `title.trim().toLowerCase() + "_" + year`, conservar el registro con más metadatos completos y construir el diccionario de remapeo `oldId -> canonicalId`.
-   * **R2 Años y duraciones:** Extraer dígitos válidos en años corruptos (`"2015è"` $\rightarrow$ `2015`); parsear duraciones (`"120 min"` $\rightarrow$ `120`; valores $\le 0$ o inválidos $\rightarrow$ `null`).
-   * **R3 Géneros:** Convertir strings delimitados (`"Action, Drama"`) en arreglos limpios (`["Action", "Drama"]`).
-   * **R4 Ratings IMDb y títulos:** Convertir `imdb.rating` a `Float` (`0.0..10.0`) y aplicar `trim()` en títulos.
-   * **R5 Purga de spam:** Descartar reseñas con `comment` vacío, solo signos de puntuación o placeholders (`"..."`, `"none"`, `"test"`).
-   * **R6 Fechas:** Normalizar strings de fecha heterogéneos en `reviews.date` y `movies.lastupdated` a `ISODate`.
+   * **R1 Deduplicación de películas:** Son duplicadas las que coinciden en título normalizado (trim, minúsculas, espacios colapsados, sin tildes), año ya parseado por R2 e `imdb.id` (un documento sin `imdb.id` se fusiona solo si su grupo de título y año tiene un único `imdb.id` distinto); conservar el registro con más campos no nulos (desempate: más `imdb.votes`, luego menor `_id`) y construir el diccionario de remapeo `oldId -> canonicalId`.
+   * **R2 Años y duraciones:** Extraer el primer año válido de 4 dígitos en valores corruptos (`"2015è"` $\rightarrow$ `2015`); parsear duraciones (`"120 min"` $\rightarrow$ `120`, `"1h 25m"` $\rightarrow$ `85`; valores $\le 0$ o inválidos $\rightarrow$ `null`).
+   * **R3 Géneros:** Convertir strings delimitados (`"Action, Drama"`) en arreglos limpios y sin repetidos (`["Action", "Drama"]`).
+   * **R4 Ratings IMDb y títulos:** Convertir `imdb.rating` a número (`0.0..10.0`) o `null`, `imdb.votes` a entero o `null`, y normalizar espacios en títulos.
+   * **R5 Purga de spam:** Descartar reseñas con `comment` vacío o igual (tras trim y minúsculas) a uno de los textos basura de la lista cerrada, derivada de los comentarios repetidos del dataset (`...`, `n/a`, `???`, `1234`, `none`, `ok`, `no comment`, `idk`, `asdf`, `movie`, `asdfghjkl`, `test`).
+   * **R6 Fechas:** Normalizar `reviews.date` (strings heterogéneos y epoch en milisegundos) y `movies.lastupdated` a `ISODate`; lo no parseable queda en `null`.
    * **R7 Integridad referencial:** Remapear `movie_id` con el diccionario de R1 y eliminar toda reseña huérfana cuyo `movie_id` no exista en `movies_clean`.
-   * **R8 Colisiones de votos:** Si un mismo `user_id` tiene múltiples reseñas sobre la misma película, conservar la más reciente con comentario válido.
-2. **Fase 2 — Imputación Semántica por Lotes con Gemini:**
-   * Filtrar únicamente las reseñas válidas que quedaron con `rating: null`.
-   * Procesar en lotes (*batches* de 20–30 reseñas) invocando a Gemini (`gemini-2.5-flash` o `gemini-3.5-flash-lite`) mediante `generateObject` (Vercel AI SDK + Zod) exigiendo `{ reviewId, rating: int(1..5), justification: string }`.
-   * Validar estrictamente el rango `1..5` (guardrail); registrar cada inferencia en `audit_details` con su justificación.
+   * **Anonimización:** `usr_0000` (`"Anonymous"`) pasa a `user_id` vacío. Las reseñas anónimas se conservan, pero no se deduplican entre sí.
+   * **R8 Colisiones de votos:** Si un mismo `user_id` (no vacío) tiene múltiples reseñas sobre la misma película, conservar la más reciente con comentario válido.
+2. **Fase 2 — Ratings e Imputación Semántica por Lotes con Gemini:**
+   * Los enteros `1..5` se conservan y los strings `"1".."5"` se convierten sin LLM.
+   * Las reseñas sobrevivientes con rating `null`, fuera de `1..5` o no numérico se procesan en lotes de 25 con `generateObject` (Vercel AI SDK + Zod), exigiendo `{ results: [{ reviewId, rating: int(1..5), justification: string }] }`, con modelo `GEMINI_MODEL`.
+   * Validar estrictamente `reviewId` y rango (guardrail); registrar cada inferencia en `audit_details` con su justificación. Sin clave o ante fallos persistentes, las reseñas sin rating quedan fuera de `reviews_clean`, se auditan y la curación finaliza igual.
 
 ---
 
@@ -188,7 +195,7 @@ Implementado en **Python + FastAPI** (`pandas`, `scikit-learn`, `scikit-surprise
      $$\text{hybrid\_score} = \text{cosine\_sim} \times \text{weighted\_rating}$$
    * Se persiste en un diccionario en memoria `similar_cache[movie_id] -> Top-12`.
 3. **Nivel 3 — Filtrado Colaborativo (SVD con `scikit-surprise`) para "Recomendadas para vos":**
-   * Entrenamiento de modelo **SVD** sobre la matriz `(user_id, movie_id, rating)` de `reviews_clean`.
+   * Entrenamiento de modelo **SVD** sobre la matriz `(user_id, movie_id, rating)` de `reviews_clean`, excluyendo las reseñas anónimas (`user_id` vacío).
    * Precomputación en RAM del Top-12 de películas no vistas con mayor rating predicho para cada usuario activo (`user_recs_cache[user_id]`), con fallback automático al Nivel 0 si el usuario no tiene historial.
 4. **Endpoints internos FastAPI (red `internal_net`, puerto `8000`):**
    * `GET /health`
