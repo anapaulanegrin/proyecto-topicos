@@ -42,15 +42,20 @@ class Snapshot:
     metrics: dict
 
 
+def meta_matches(meta: dict | None, signature: Signature) -> bool:
+    """Comprueba versión y curación de los metadatos sin leer todavía las colecciones."""
+    if not meta or meta.get("schemaVersion") != SCHEMA_VERSION:
+        return False
+    fingerprint = meta.get("fingerprint") or {}
+    return fingerprint.get("curationCompletedAt") == signature.curation_completed_at
+
+
 def is_valid(meta: dict | None, signature: Signature, similar_count: int, users_count: int) -> bool:
     """Los artefactos sirven si son de esta curación, de esta versión y están completos.
 
     Una diferencia en las reseñas no los invalida: solo obliga a reentrenar lo colaborativo.
     """
-    if not meta or meta.get("schemaVersion") != SCHEMA_VERSION:
-        return False
-    fingerprint = meta.get("fingerprint") or {}
-    if fingerprint.get("curationCompletedAt") != signature.curation_completed_at:
+    if not meta_matches(meta, signature):
         return False
     counts = meta.get("counts") or {}
     return counts.get("similar") == similar_count and counts.get("users") == users_count
@@ -118,6 +123,8 @@ class Repository:
 
     def load(self, signature: Signature) -> Snapshot | None:
         meta = self.db.recs_meta.find_one({"_id": META_ID})
+        if not meta_matches(meta, signature):
+            return None
         similar = {doc["_id"]: doc["ids"] for doc in self.db.recs_similar.find({})}
         users = {doc["_id"]: doc["ids"] for doc in self.db.recs_user.find({})}
         if not is_valid(meta, signature, len(similar), len(users)):

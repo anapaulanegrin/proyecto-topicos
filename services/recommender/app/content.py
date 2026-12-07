@@ -1,5 +1,4 @@
 """Niveles 1 y 2: similares por contenido (retrieval TF-IDF + re-ranking con WR)."""
-import re
 import unicodedata
 
 import numpy as np

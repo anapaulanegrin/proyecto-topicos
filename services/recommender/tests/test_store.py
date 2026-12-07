@@ -2,7 +2,7 @@ import unittest
 from dataclasses import replace
 from datetime import timedelta
 
-from app.store import Signature, Snapshot, is_valid, meta_document, now
+from app.store import Repository, Signature, Snapshot, is_valid, meta_document, now
 from tests.fakes import CURATED
 
 SIGNATURE = Signature(CURATED, 100, None)
@@ -31,6 +31,18 @@ class ValidityTest(unittest.TestCase):
         self.assertFalse(is_valid(self.meta, SIGNATURE, 0, 2))
         self.assertFalse(is_valid(self.meta, SIGNATURE, 1, 1))
         self.assertFalse(is_valid({**self.meta, "schemaVersion": 0}, SIGNATURE, 1, 2))
+
+    def test_load_skips_collections_when_meta_missing(self):
+        class FailIfRead:
+            def find(self, *_args, **_kwargs):
+                raise AssertionError("No debería leer la colección si recs_meta no coincide")
+
+        class FakeDb:
+            recs_meta = type("Meta", (), {"find_one": staticmethod(lambda _q: None)})()
+            recs_similar = FailIfRead()
+            recs_user = FailIfRead()
+
+        self.assertIsNone(Repository(FakeDb()).load(SIGNATURE))
 
 
 if __name__ == "__main__":
