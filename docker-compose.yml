@@ -102,6 +102,29 @@ services:
     networks:
       - internal_net
 
+  recommender:
+    build:
+      context: ./services/recommender
+    container_name: recommender
+    restart: unless-stopped
+    environment:
+      MONGO_URI: ${MONGO_URI:-mongodb://mongodb:27017/dcic_flix}
+      RABBITMQ_URL: ${RABBITMQ_URL:-amqp://guest:guest@rabbitmq:5672}
+      RETRAIN_INTERVAL_MIN: ${RETRAIN_INTERVAL_MIN:-10}
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - internal_net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
 networks:
   public_net:
     driver: bridge

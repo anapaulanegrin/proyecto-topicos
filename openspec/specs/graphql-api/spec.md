@@ -39,7 +39,7 @@ El API Gateway SHALL excluir `user_email` de todas las consultas y tipos GraphQL
 - **THEN** las respuestas contienen `userId` y `userName`, y nunca incluyen el campo `user_email`.
 
 ### Requirement: Delegación de Recomendaciones según Ciclo de Vida
-El API Gateway SHALL devolver arreglos vacíos en `Query.recommendedMovies` y `MovieDetail.similarMovies` mientras `systemStatus.status` sea distinto de `READY`. Cuando el estado sea `READY`, SHALL delegar las consultas vía HTTP al servicio interno `recommender` y resolver los documentos completos desde `movies_clean`.
+El API Gateway SHALL devolver arreglos vacíos en `Query.recommendedMovies` y `MovieDetail.similarMovies` mientras `systemStatus.status` sea distinto de `READY`. Cuando el estado sea `READY`, SHALL delegar las consultas vía HTTP al servicio interno `recommender`, interpretando únicamente la respuesta `{ movie_ids, strategy }`, solicitando como máximo 30 resultados, y SHALL resolver los documentos completos desde `movies_clean` respetando el orden recibido.
 
 #### Scenario: Recomendaciones bloqueadas en Cold Start
 - **WHEN** el estado del sistema es distinto de `READY` y se consulta `Query.recommendedMovies` o `MovieDetail.similarMovies`
@@ -48,6 +48,14 @@ El API Gateway SHALL devolver arreglos vacíos en `Query.recommendedMovies` y `M
 #### Scenario: Delegación en estado READY con degradación controlada
 - **WHEN** el estado del sistema es `READY` y el servicio `recommender` no está disponible o excede el tiempo de espera
 - **THEN** el API Gateway maneja el fallo de forma controlada sin caer el proceso ni romper el resto de la consulta de la película.
+
+#### Scenario: Resolución de la respuesta del recomendador
+- **WHEN** el estado es `READY` y el recomendador responde una lista de `movie_ids`
+- **THEN** el API Gateway devuelve esas películas en el mismo orden, omitiendo las que no existan en `movies_clean`.
+
+#### Scenario: Límite mayor al máximo
+- **WHEN** un cliente pide más de 30 recomendaciones
+- **THEN** el API Gateway solicita 30 al recomendador.
 
 ### Requirement: Consulta de Auditoría de Curación
 El API Gateway SHALL exponer `Query.auditSummary` y `Query.auditDetails(category, page, limit)` leyendo desde las colecciones `audit_logs` y `audit_details`, devolviendo valores en cero o listas vacías cuando aún no se haya completado ninguna curación.
