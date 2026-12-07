@@ -18,7 +18,6 @@ import sys
 
 import numpy as np
 from surprise import BaselineOnly, Dataset, Reader
-from surprise.model_selection import KFold
 
 from app.collaborative import (
     MIN_REVIEWS_CANDIDATE,
