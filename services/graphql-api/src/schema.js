@@ -150,6 +150,11 @@ export const typeDefs = `#graphql
     message: String!
   }
 
+  input ChatTurnInput {
+    role: String!
+    content: String!
+  }
+
   type CinephileReply {
     answer: String!
     suggestedMovies: [MovieSummary!]!
@@ -180,6 +185,10 @@ export const typeDefs = `#graphql
       rating: Int!
       comment: String!
     ): SubmitAck!
-    askCinephile(message: String!, userId: String): CinephileReply!
+    askCinephile(
+      message: String!
+      userId: String
+      history: [ChatTurnInput!]
+    ): CinephileReply!
   }
 `;

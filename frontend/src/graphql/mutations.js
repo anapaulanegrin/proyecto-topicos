@@ -24,8 +24,8 @@ export const SUBMIT_REVIEW = gql`
 `;
 
 export const ASK_CINEPHILE = gql`
-  mutation AskCinephile($message: String!, $userId: String) {
-    askCinephile(message: $message, userId: $userId) {
+  mutation AskCinephile($message: String!, $userId: String, $history: [ChatTurnInput!]) {
+    askCinephile(message: $message, userId: $userId, history: $history) {
       answer
       suggestedMovies {
         ...MovieSummaryFields

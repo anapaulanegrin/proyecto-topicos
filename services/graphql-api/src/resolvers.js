@@ -320,8 +320,8 @@ export const resolvers = {
       };
     },
 
-    async askCinephile(_, { message, userId }) {
-      return askCinephileWithLlm(message, userId);
+    async askCinephile(_, { message, userId, history }) {
+      return askCinephileWithLlm(message, userId, history);
     },
   },
 

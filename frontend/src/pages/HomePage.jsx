@@ -8,7 +8,6 @@ import {
   Film,
   Lock,
   SearchX,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { GET_GENRES, GET_MOVIES, GET_RECOMMENDED_MOVIES } from '../graphql/queries.js';
@@ -261,34 +260,26 @@ export default function HomePage() {
                   <Lock className="h-3.5 w-3.5 text-[#E50914]" />
                   <span>Personalización en espera</span>
                 </div>
-              ) : (
-                <>
-                  <div className="inline-flex items-center gap-2 rounded-lg border border-[#E50914]/30 bg-[#1B1218] px-3.5 py-2 text-xs font-medium text-[#E2E8F0]">
-                    <Sparkles className="h-3.5 w-3.5 text-[#E50914]" />
-                    <span>Una selección muy tuya</span>
-                  </div>
-                  {recommendedMovies.length > 5 ? (
-                    <div className="hidden items-center gap-1.5 sm:flex">
-                      <button
-                        type="button"
-                        onClick={() => scrollRecommendations(-1)}
-                        aria-label="Ver recomendaciones anteriores"
-                        className="flex h-9 w-9 items-center justify-center rounded-full border border-[#262C3A] bg-[#151922] text-[#94A3B8] transition-colors hover:bg-[#1E2433] hover:text-[#F8FAFC]"
-                      >
-                        <ArrowLeft className="h-4 w-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => scrollRecommendations(1)}
-                        aria-label="Ver más recomendaciones"
-                        className="flex h-9 w-9 items-center justify-center rounded-full border border-[#262C3A] bg-[#151922] text-[#94A3B8] transition-colors hover:bg-[#1E2433] hover:text-[#F8FAFC]"
-                      >
-                        <ArrowRight className="h-4 w-4" />
-                      </button>
-                    </div>
-                  ) : null}
-                </>
-              )}
+              ) : recommendedMovies.length > 5 ? (
+                <div className="hidden items-center gap-1.5 sm:flex">
+                  <button
+                    type="button"
+                    onClick={() => scrollRecommendations(-1)}
+                    aria-label="Ver recomendaciones anteriores"
+                    className="flex h-9 w-9 items-center justify-center rounded-full border border-[#262C3A] bg-[#151922] text-[#94A3B8] transition-colors hover:bg-[#1E2433] hover:text-[#F8FAFC]"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => scrollRecommendations(1)}
+                    aria-label="Ver más recomendaciones"
+                    className="flex h-9 w-9 items-center justify-center rounded-full border border-[#262C3A] bg-[#151922] text-[#94A3B8] transition-colors hover:bg-[#1E2433] hover:text-[#F8FAFC]"
+                  >
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                </div>
+              ) : null}
             </div>
           </div>
 

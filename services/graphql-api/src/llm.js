@@ -157,6 +157,7 @@ const SPANISH_TOPIC_HINTS = {
   extraterrestres: 'alien',
   venganza: 'revenge',
   asesino: 'killer',
+  asesinato: 'murder',
   detective: 'detective',
   prision: 'prison',
   carcel: 'prison',
@@ -164,8 +165,72 @@ const SPANISH_TOPIC_HINTS = {
   amor: 'love',
   familia: 'family',
   vampiro: 'vampire',
+  vampiros: 'vampire',
   zombi: 'zombie',
   zombis: 'zombie',
+  mago: 'wizard',
+  magos: 'wizard',
+  hechicero: 'wizard',
+  hechiceros: 'wizard',
+  brujo: 'wizard',
+  bruja: 'witch',
+  brujas: 'witch',
+  magia: 'magic',
+  magico: 'magic',
+  magica: 'magic',
+  colegio: 'school',
+  escuela: 'school',
+  instituto: 'school',
+  academia: 'school',
+  universidad: 'college',
+  dragon: 'dragon',
+  dragones: 'dragon',
+  superheroe: 'superhero',
+  superheroes: 'superhero',
+  pirata: 'pirate',
+  piratas: 'pirate',
+  dinosaurio: 'dinosaur',
+  dinosaurios: 'dinosaur',
+  musica: 'music',
+  musico: 'musician',
+  baile: 'dance',
+  bailar: 'dance',
+  viaje: 'journey',
+  viajes: 'journey',
+  perro: 'dog',
+  perros: 'dog',
+  gato: 'cat',
+  gatos: 'cat',
+  isla: 'island',
+  oceano: 'ocean',
+  mar: 'sea',
+  robo: 'heist',
+  atraco: 'heist',
+  mafia: 'mafia',
+  abogado: 'lawyer',
+  juicio: 'trial',
+  medico: 'doctor',
+  hospital: 'hospital',
+  cocina: 'chef',
+  chef: 'chef',
+  boxeo: 'boxing',
+  futbol: 'soccer',
+  navidad: 'christmas',
+  monstruo: 'monster',
+  monstruos: 'monster',
+  fantasma: 'ghost',
+  fantasmas: 'ghost',
+  apocalipsis: 'apocalypse',
+  medieval: 'medieval',
+  caballero: 'knight',
+  princesa: 'princess',
+  espia: 'spy',
+  espias: 'spy',
+  secuestro: 'kidnap',
+  amistad: 'friendship',
+  amigos: 'friends',
+  adolescente: 'teen',
+  adolescentes: 'teen',
 };
 
 function normalizeText(text) {
@@ -256,7 +321,29 @@ function extractKeywords(normalizedMsg, consumedWords) {
   return expanded;
 }
 
-export async function askCinephileWithLlm(message, userId) {
+function extractSagaPrefix(title) {
+  const clean = String(title || '').trim();
+  if (!clean) return null;
+
+  const colonIdx = clean.indexOf(':');
+  if (colonIdx >= 5) {
+    return clean.slice(0, colonIdx).trim();
+  }
+
+  const andMatch = clean.match(/^([A-Z][\w'.-]+(?:\s+[A-Z][\w'.-]+){1,3})\s+and\s+the\s+/);
+  if (andMatch && andMatch[1].length >= 6) {
+    return andMatch[1].trim();
+  }
+
+  const sequelNumMatch = clean.match(/^(.{4,}?)\s+(?:[2-9]|II|III|IV|V|VI|Part\s+\d+)$/i);
+  if (sequelNumMatch) {
+    return sequelNumMatch[1].trim();
+  }
+
+  return null;
+}
+
+export async function askCinephileWithLlm(message, userId, history = []) {
   const trimmed = String(message || '').trim();
   if (!trimmed) {
     throw new GraphQLError('El mensaje no puede estar vacío.', {
@@ -270,12 +357,40 @@ export async function askCinephileWithLlm(message, userId) {
   const moviesCol = getCollection(isReady ? 'movies_clean' : 'movies');
   const reviewsCol = getCollection(isReady ? 'reviews_clean' : 'reviews');
 
-  const normalizedMsg = normalizeText(trimmed);
-  const { genres: detectedGenres, consumedWords } = extractGenresFromMessage(normalizedMsg);
-  const yearRange = extractYearRange(normalizedMsg);
-  const keywords = extractKeywords(normalizedMsg, consumedWords);
+  const safeHistory = Array.isArray(history)
+    ? history
+        .filter((h) => h && (h.role === 'user' || h.role === 'assistant') && typeof h.content === 'string')
+        .slice(-6)
+        .map((h) => ({ role: h.role, content: h.content.trim().slice(0, 600) }))
+    : [];
 
-  // En Cold Start, imdb.votes puede ser string en registros corruptos (ordenando sobre los números en MongoDB)
+  const normalizedMsg = normalizeText(trimmed);
+  let { genres: detectedGenres, consumedWords } = extractGenresFromMessage(normalizedMsg);
+  let yearRange = extractYearRange(normalizedMsg);
+  let keywords = extractKeywords(normalizedMsg, consumedWords);
+
+  // Si el usuario confirma una propuesta previa ("sí, dale"), extrae criterios del último turno del asistente.
+  const isShortFollowUp =
+    safeHistory.length > 0 &&
+    detectedGenres.length === 0 &&
+    !yearRange &&
+    keywords.length <= 1 &&
+    normalizedMsg.length <= 45;
+  if (isShortFollowUp) {
+    const lastAssistant = [...safeHistory].reverse().find((h) => h.role === 'assistant');
+    if (lastAssistant) {
+      const prevNorm = normalizeText(lastAssistant.content);
+      const prevGenres = extractGenresFromMessage(prevNorm);
+      detectedGenres = prevGenres.genres;
+      yearRange = extractYearRange(prevNorm);
+      keywords = extractKeywords(prevNorm, prevGenres.consumedWords);
+    }
+  }
+
+  const hasSpecificCriteria =
+    detectedGenres.length > 0 || Boolean(yearRange) || keywords.length > 0;
+
+  // En Cold Start, imdb.votes puede ser string en registros corruptos.
   const numericVotesFilter = isReady ? {} : { 'imdb.votes': { $type: 'number' } };
 
   const candidateDocs = [];
@@ -295,7 +410,20 @@ export async function askCinephileWithLlm(message, userId) {
       ? { genres: { $in: genres } }
       : { $or: genres.map((g) => ({ genres: { $regex: escapeRegex(g), $options: 'i' } })) };
 
-  // 1) Búsqueda estructurada por género y/o década (prioritaria para consultas en español)
+  const buildKeywordCondition = (kw) => {
+    const rx = new RegExp(escapeRegex(kw), 'i');
+    return {
+      $or: [
+        { title: rx },
+        { plot: rx },
+        { fullplot: rx },
+        { directors: rx },
+        { cast: rx },
+      ],
+    };
+  };
+
+  // 1) Búsqueda estructurada por género y/o década.
   if (detectedGenres.length > 0 || yearRange) {
     const structuredAnd = [];
     if (!isReady) structuredAnd.push(numericVotesFilter);
@@ -304,31 +432,38 @@ export async function askCinephileWithLlm(message, userId) {
       structuredAnd.push({ year: { $gte: yearRange.start, $lte: yearRange.end } });
     }
 
-    const structuredFilter = structuredAnd.length === 1 ? structuredAnd[0] : { $and: structuredAnd };
+    const structuredFilter =
+      structuredAnd.length === 1 ? structuredAnd[0] : { $and: structuredAnd };
 
-    // Primero intentar combinar con keywords de tema/trama si existen
     if (keywords.length > 0) {
-      const kwOr = keywords.map((kw) => {
-        const rx = new RegExp(escapeRegex(kw), 'i');
-        return { $or: [{ title: rx }, { plot: rx }, { directors: rx }, { cast: rx }] };
-      });
-      const refinedDocs = await moviesCol
-        .find({ $and: [structuredFilter, { $or: kwOr }] })
+      const allKwDocs = await moviesCol
+        .find({ $and: [structuredFilter, ...keywords.map(buildKeywordCondition)] })
         .sort({ 'imdb.votes': -1 })
         .limit(12)
         .toArray();
-      appendUnique(refinedDocs);
+      appendUnique(allKwDocs);
+
+      if (candidateDocs.length < 10) {
+        const anyKwDocs = await moviesCol
+          .find({ $and: [structuredFilter, { $or: keywords.map(buildKeywordCondition) }] })
+          .sort({ 'imdb.votes': -1 })
+          .limit(12)
+          .toArray();
+        appendUnique(anyKwDocs);
+      }
     }
 
-    const broadStructuredDocs = await moviesCol
-      .find(structuredFilter)
-      .sort({ 'imdb.votes': -1 })
-      .limit(16)
-      .toArray();
-    appendUnique(broadStructuredDocs);
+    if (candidateDocs.length < 16) {
+      const broadStructuredDocs = await moviesCol
+        .find(structuredFilter)
+        .sort({ 'imdb.votes': -1 })
+        .limit(16)
+        .toArray();
+      appendUnique(broadStructuredDocs);
+    }
   }
 
-  // 2) Búsqueda por palabras clave / títulos / directores / actores (ej. "Inception e Interstellar")
+  // 2) Búsqueda por palabras clave priorizando coincidencia conjunta ($and).
   if (keywords.length > 0 && candidateDocs.length < 18) {
     const titleMatches = await moviesCol
       .find({
@@ -340,37 +475,78 @@ export async function askCinephileWithLlm(message, userId) {
       .toArray();
     appendUnique(titleMatches);
 
-    if (candidateDocs.length < 18) {
-      const regexConditions = keywords.map((kw) => {
-        const rx = new RegExp(escapeRegex(kw), 'i');
-        return {
-          $or: [
-            { title: rx },
-            { genres: rx },
-            { plot: rx },
-            { directors: rx },
-            { cast: rx },
+    if (keywords.length > 1 && candidateDocs.length < 18) {
+      const allKeywordsDocs = await moviesCol
+        .find({
+          $and: [
+            ...(isReady ? [] : [numericVotesFilter]),
+            ...keywords.map(buildKeywordCondition),
           ],
-        };
-      });
-
-      const kwDocs = await moviesCol
-        .find({ ...numericVotesFilter, $or: regexConditions })
+        })
         .sort({ 'imdb.votes': -1 })
         .limit(15)
         .toArray();
-      appendUnique(kwDocs);
+      appendUnique(allKeywordsDocs);
+    }
+
+    if (candidateDocs.length < 12) {
+      const anyKeywordsDocs = await moviesCol
+        .find({
+          ...numericVotesFilter,
+          $or: keywords.map(buildKeywordCondition),
+        })
+        .sort({ 'imdb.votes': -1 })
+        .limit(15)
+        .toArray();
+      appendUnique(anyKeywordsDocs);
     }
   }
 
-  // 3) Fallback seguro a películas populares reales del catálogo si faltan candidatos
-  if (candidateDocs.length < 8) {
-    const fallbackDocs = await moviesCol
+  // 3) Incluye la primera entrega cronológica cuando aparecen secuelas de una saga.
+  const sagaPrefixes = new Set();
+  for (const doc of candidateDocs.slice(0, 12)) {
+    const prefix = extractSagaPrefix(doc.title);
+    if (prefix) sagaPrefixes.add(prefix);
+    if (sagaPrefixes.size >= 4) break;
+  }
+  if (sagaPrefixes.size > 0) {
+    const firstEntries = [];
+    for (const prefix of sagaPrefixes) {
+      const earliest = await moviesCol
+        .find({
+          ...numericVotesFilter,
+          title: { $regex: `^${escapeRegex(prefix)}(?:\\b|:|\\s)`, $options: 'i' },
+          year: { $type: 'number' },
+        })
+        .sort({ year: 1, 'imdb.votes': -1 })
+        .limit(2)
+        .toArray();
+      firstEntries.push(...earliest);
+    }
+    if (firstEntries.length > 0) {
+      const existingById = new Map(candidateDocs.map((d) => [String(d._id), d]));
+      const prioritized = [];
+      const used = new Set();
+      for (const doc of [...firstEntries, ...candidateDocs]) {
+        const id = String(doc._id);
+        if (!used.has(id)) {
+          used.add(id);
+          prioritized.push(existingById.get(id) || doc);
+        }
+      }
+      candidateDocs.length = 0;
+      candidateDocs.push(...prioritized);
+    }
+  }
+
+  // 4) Solo usa populares si la consulta es abierta (sin género, año ni keywords).
+  if (!hasSpecificCriteria && candidateDocs.length === 0) {
+    const popularDocs = await moviesCol
       .find(numericVotesFilter)
       .sort({ 'imdb.votes': -1 })
       .limit(15)
       .toArray();
-    appendUnique(fallbackDocs);
+    appendUnique(popularDocs);
   }
 
   let userContext = '';
@@ -382,12 +558,25 @@ export async function askCinephileWithLlm(message, userId) {
       .toArray();
 
     if (recentReviews.length > 0) {
-      userContext = `Historial reciente del usuario ${userId}: ${JSON.stringify(
-        recentReviews.map((r) => ({
-          movieId: String(r.movie_id),
-          rating: r.rating,
-          comment: r.comment,
-        }))
+      const reviewedIds = recentReviews.map((r) => r.movie_id).filter(Boolean);
+      const reviewedMovies = reviewedIds.length
+        ? await moviesCol
+            .find({ _id: { $in: reviewedIds } }, { projection: { title: 1, genres: 1 } })
+            .toArray()
+        : [];
+      const movieMetaMap = new Map(
+        reviewedMovies.map((m) => [String(m._id), { title: m.title, genres: m.genres }])
+      );
+
+      userContext = `Historial reciente del usuario ${userId} (solo referencia secundaria para desempatar, nunca reemplaza su pedido): ${JSON.stringify(
+        recentReviews.map((r) => {
+          const meta = movieMetaMap.get(String(r.movie_id));
+          return {
+            title: meta?.title || String(r.movie_id),
+            genres: meta?.genres || [],
+            rating: r.rating,
+          };
+        })
       )}`;
     }
   }
@@ -405,18 +594,30 @@ export async function askCinephileWithLlm(message, userId) {
     };
   });
 
+  const historyContext =
+    safeHistory.length > 0
+      ? `Conversación previa:\n${safeHistory
+          .map((h) => `${h.role === 'user' ? 'Usuario' : 'Asistente'}: ${h.content}`)
+          .join('\n')}`
+      : '';
+
   const { object } = await generateObject({
     model,
     schema: cinephileSchema,
     prompt: [
-      'Eres el asistente cinéfilo experto de DCIC-Flix26. Responde siempre en español de forma clara, apasionada y concisa.',
-      'Basa tus recomendaciones estrictamente en las películas provistas en el catálogo de contexto y justifica brevemente cada sugerencia.',
-      'Devuelve en suggestedMovieIds únicamente los IDs exactos (campo `id`) de las películas del contexto que recomiendes o menciones.',
+      'Eres el asistente cinéfilo experto de DCIC-Flix26. Responde siempre en español de forma cercana, clara y honesta.',
+      'Reglas estrictas:',
+      '- Recomienda ÚNICAMENTE películas del catálogo de contexto que cumplan genuinamente con lo que pide el usuario.',
+      '- Si el catálogo de contexto está vacío o ninguna película coincide de verdad con la consulta, dilo con amabilidad, devuelve suggestedMovieIds vacío ([]) sin adjuntar tarjetas forzadas, y pregúntale si le gustaría explorar un género o temática parecida disponible (ej. ciencia ficción espacial, comedias animadas, fantasía, thrillers) para recomendárselas si dice que sí.',
+      '- Si en la conversación previa le ofreciste explorar una alternativa y el usuario responde afirmativamente, ahora sí recomienda películas del catálogo de contexto que correspondan a esa alternativa.',
+      '- Si hay varias películas de la misma saga o franquicia, recomienda primero la entrega inicial cronológica (la de menor año), salvo que el usuario pida explícitamente una secuela.',
+      '- Devuelve en suggestedMovieIds únicamente los IDs exactos (campo `id`) de las películas del catálogo de contexto que recomiendes.',
       '',
       userContext,
+      historyContext,
       `Catálogo disponible (contexto): ${JSON.stringify(catalogContext)}`,
       '',
-      `Consulta del usuario: "${trimmed}"`,
+      `Consulta actual del usuario: "${trimmed}"`,
     ]
       .filter(Boolean)
       .join('\n'),

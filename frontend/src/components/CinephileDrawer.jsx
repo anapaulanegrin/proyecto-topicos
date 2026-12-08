@@ -58,6 +58,11 @@ export default function CinephileDrawer() {
       text,
     };
 
+    const historyPayload = messages
+      .filter((m) => m.role === 'user' || m.role === 'assistant')
+      .slice(-6)
+      .map((m) => ({ role: m.role, content: m.text }));
+
     setMessages((prev) => [...prev, userMsg]);
     setInput('');
 
@@ -66,6 +71,7 @@ export default function CinephileDrawer() {
         variables: {
           message: text,
           userId: activeUser?.userId || undefined,
+          history: historyPayload,
         },
       });
 
@@ -168,7 +174,7 @@ export default function CinephileDrawer() {
           <div className="flex items-center justify-between border-y border-[#262C3A] bg-[#0D1017] px-5 py-2.5 text-xs text-[#94A3B8]">
             <span className="inline-flex items-center gap-2">
               <Check className="h-3.5 w-3.5 text-[#10B981]" />
-              <span>Recomendaciones con contexto del catálogo</span>
+              <span>Recomendaciones basadas en el catálogo</span>
             </span>
             <Film className="h-4 w-4 text-[#64748B]" />
           </div>
