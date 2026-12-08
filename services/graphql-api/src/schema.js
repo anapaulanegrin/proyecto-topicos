@@ -17,6 +17,7 @@ export const typeDefs = `#graphql
   }
 
   type ImdbInfo {
+    id: Int
     rating: Float
     votes: Int
   }
@@ -163,7 +164,12 @@ export const typeDefs = `#graphql
     recommendedMovies(userId: String!, limit: Int = 12): [MovieSummary!]!
     auditSummary: AuditSummary!
     auditDetails(category: String, page: Int = 1, limit: Int = 25): AuditDetailPage!
-    translateMovie(movieId: ID!, targetLang: String = "es"): TranslatedMovie!
+    translateMovie(
+      movieId: ID!
+      targetLang: String = "es"
+      reviewsPage: Int = 1
+      reviewsLimit: Int = 10
+    ): TranslatedMovie!
   }
 
   type Mutation {

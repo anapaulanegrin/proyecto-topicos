@@ -76,6 +76,7 @@ export function parsePositiveInt(raw) {
 
 export function parseImdb(raw) {
   if (!raw || typeof raw !== 'object') return null;
+  const id = parsePositiveInt(raw.id);
   let rating = null;
   if (raw.rating !== null && raw.rating !== undefined && raw.rating !== '') {
     const parsed = Number(raw.rating);
@@ -84,8 +85,8 @@ export function parseImdb(raw) {
     }
   }
   const votes = parsePositiveInt(raw.votes);
-  if (rating === null && votes === null) return null;
-  return { rating, votes };
+  if (id === null && rating === null && votes === null) return null;
+  return { id, rating, votes };
 }
 
 export function parseAwards(raw) {

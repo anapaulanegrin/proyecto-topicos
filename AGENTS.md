@@ -35,7 +35,7 @@ No instales ni introduzcas bases de datos, brokers, ORMs o frameworks fuera de l
    * `status: "READY"` lo escribe únicamente `recommender`, después de construir y persistir.
 4. **Fidelidad al Diseño Visual (`docs/design/`):**
    * Al implementar el frontend, inspeccionar obligatoriamente todas las capturas PNG ubicadas en `docs/design/` antes de generar componentes.
-   * Utilizar nombres de propiedades en los *mocks* iniciales que coincidan 1:1 con los tipos definidos en el schema GraphQL de `docs/architecture.md`.
+   * Consumir directamente el contrato GraphQL implementado en `services/graphql-api` (alineado a `docs/architecture.md`) mediante Apollo Client.
 5. **Calidad y Consistencia:**
    * No dejar código muerto, servicios sin usar ni puertos internos expuestos innecesariamente en `docker-compose.yml`.
    * Configurar `healthcheck` en `mongodb`, `rabbitmq`, `graphql-api` y `recommender`.
@@ -49,5 +49,4 @@ Desarrollar de forma incremental por módulo siguiendo el orden de fases:
 2. `02-graphql-and-ingestion` (`services/graphql-api` y `services/ingestion-worker`).
 3. `03-curation-agent` (`services/curation-agent` con MCP + reglas + Gemini).
 4. `04-recommender-service` (`services/recommender` en Python + FastAPI).
-5. `05a-frontend-ui` (Maquetado de `frontend/` en React + Tailwind replicando `docs/design/` con datos mockeados alineados al contrato GraphQL).
-6. `05b-frontend-graphql` (Integración con Apollo Client, polling de `systemStatus`, funciones LLM, ruta `/audit` y `frontend/Dockerfile` en `public_net`).
+5. `05-frontend` (SPA `frontend/` en React + Tailwind CSS + Apollo Client replicando `docs/design/`, conectada a `graphql-api` con polling de `systemStatus`, funciones LLM, ruta oculta `/audit` y `frontend/Dockerfile` aislado en `public_net`).

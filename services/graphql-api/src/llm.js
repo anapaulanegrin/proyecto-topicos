@@ -28,7 +28,12 @@ const translationSchema = z.object({
   ),
 });
 
-export async function translateMovieWithLlm(movieId, targetLang = 'es') {
+export async function translateMovieWithLlm(
+  movieId,
+  targetLang = 'es',
+  reviewsPage = 1,
+  reviewsLimit = 10
+) {
   const model = getGeminiModel();
   const objId = toObjectId(movieId);
   if (!objId) {
@@ -50,6 +55,10 @@ export async function translateMovieWithLlm(movieId, targetLang = 'es') {
 
   const detail = mapMovieDetail(movieDoc);
 
+  const safePage = Math.max(1, Math.trunc(Number(reviewsPage) || 1));
+  const safeLimit = Math.max(1, Math.min(Math.trunc(Number(reviewsLimit) || 10), 50));
+  const skip = (safePage - 1) * safeLimit;
+
   const reviewFilter =
     status === 'READY'
       ? { movie_id: objId }
@@ -57,8 +66,9 @@ export async function translateMovieWithLlm(movieId, targetLang = 'es') {
 
   const reviewDocs = await reviewsCol
     .find(reviewFilter, { projection: { user_email: 0 } })
-    .sort({ date: -1 })
-    .limit(10)
+    .sort({ date: -1, _id: -1 })
+    .skip(skip)
+    .limit(safeLimit)
     .toArray();
 
   const reviews = reviewDocs.map(mapReview);

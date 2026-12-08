@@ -257,8 +257,8 @@ export const resolvers = {
       };
     },
 
-    async translateMovie(_, { movieId, targetLang = 'es' }) {
-      return translateMovieWithLlm(movieId, targetLang);
+    async translateMovie(_, { movieId, targetLang = 'es', reviewsPage = 1, reviewsLimit = 10 }) {
+      return translateMovieWithLlm(movieId, targetLang, reviewsPage, reviewsLimit);
     },
   },
 
