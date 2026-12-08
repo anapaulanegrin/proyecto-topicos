@@ -12,7 +12,13 @@ function readStoredUser() {
     const raw = window.localStorage.getItem(ACTIVE_USER_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed.userId === 'string' && typeof parsed.userName === 'string') {
+    if (
+      parsed &&
+      typeof parsed.userId === 'string' &&
+      parsed.userId.trim() &&
+      parsed.userId !== 'usr_0000' &&
+      typeof parsed.userName === 'string'
+    ) {
       return parsed;
     }
   } catch {
@@ -75,7 +81,7 @@ export function UserProvider({ children }) {
   }, [activeUser?.userId]);
 
   const setActiveUser = useCallback((user) => {
-    if (!user?.userId) return;
+    if (!user?.userId || user.userId === 'usr_0000') return;
     const normalized = {
       userId: user.userId,
       userName: user.userName || user.userId,
