@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Bookmark,
+  ChevronDown,
   Film,
   Lock,
   SearchX,
@@ -19,6 +20,13 @@ import Pagination from '../components/Pagination.jsx';
 
 const FEATURED_GENRES = ['Comedy', 'Drama', 'Sci-Fi', 'Action', 'Thriller', 'Adventure'];
 const MOVIES_PER_PAGE = 20;
+const SORT_OPTIONS = [
+  { value: 'POPULARITY', label: 'Popularidad' },
+  { value: 'RATING', label: 'Mejor puntuadas (IMDb)' },
+  { value: 'YEAR_DESC', label: 'Más recientes' },
+  { value: 'TITLE_ASC', label: 'Título (A–Z)' },
+];
+const VALID_SORT_VALUES = new Set(SORT_OPTIONS.map((o) => o.value));
 
 function RecommendedSkeletonGrid({ locked = false, onExplore }) {
   return (
@@ -98,6 +106,8 @@ export default function HomePage() {
 
   const search = searchParams.get('q') || '';
   const genre = searchParams.get('genre') || '';
+  const rawSort = searchParams.get('sort') || 'POPULARITY';
+  const sortBy = VALID_SORT_VALUES.has(rawSort) ? rawSort : 'POPULARITY';
   const page = Math.max(1, parseInt(searchParams.get('page') || '1', 10) || 1);
   const showWatchlist = searchParams.get('list') === 'watchlist';
 
@@ -113,18 +123,22 @@ export default function HomePage() {
     fetchPolicy: 'cache-first',
   });
 
-  const quickGenres = useMemo(() => {
+  const { quickGenres, otherGenres } = useMemo(() => {
     const available = genresData?.genres ?? [];
     const base =
       available.length > 0
         ? FEATURED_GENRES.filter((g) => available.includes(g))
         : FEATURED_GENRES.slice(0, 4);
-    const list = base.length > 0 ? base : available.slice(0, 5);
-    if (genre && !list.includes(genre)) {
-      return [genre, ...list];
+    const primary = base.length > 0 ? base : available.slice(0, 6);
+    const primarySet = new Set(primary);
+    const rest = available.filter((g) => !primarySet.has(g));
+    if (genre && !primarySet.has(genre) && !rest.includes(genre)) {
+      rest.unshift(genre);
     }
-    return list;
+    return { quickGenres: primary, otherGenres: rest };
   }, [genresData, genre]);
+
+  const isOtherGenreSelected = !showWatchlist && Boolean(genre) && otherGenres.includes(genre);
 
   const {
     data: recData,
@@ -147,6 +161,7 @@ export default function HomePage() {
     variables: {
       search: search || undefined,
       genre: genre || undefined,
+      sortBy,
       page,
       limit: MOVIES_PER_PAGE,
     },
@@ -204,6 +219,17 @@ export default function HomePage() {
         params.delete('list');
       } else {
         params.set('list', 'watchlist');
+      }
+    });
+  }
+
+  function handleSortChange(nextSort) {
+    updateParams((params) => {
+      params.delete('page');
+      if (nextSort === 'POPULARITY') {
+        params.delete('sort');
+      } else {
+        params.set('sort', nextSort);
       }
     });
   }
@@ -353,10 +379,22 @@ export default function HomePage() {
 
           {!showWatchlist ? (
             <div className="flex items-center gap-2 text-xs text-[#94A3B8]">
-              <span>Ordenar por:</span>
-              <span className="rounded-lg border border-[#262C3A] bg-[#151922] px-3 py-1.5 font-medium text-[#F8FAFC]">
-                Popularidad
-              </span>
+              <label htmlFor="catalog-sort">Ordenar por:</label>
+              <div className="relative">
+                <select
+                  id="catalog-sort"
+                  value={sortBy}
+                  onChange={(e) => handleSortChange(e.target.value)}
+                  className="appearance-none rounded-lg border border-[#262C3A] bg-[#151922] py-1.5 pl-3 pr-8 text-xs font-medium text-[#F8FAFC] transition-colors hover:border-[#3B4459] focus:border-[#E50914]/80 focus:outline-none"
+                >
+                  {SORT_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value} className="bg-[#151922]">
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#94A3B8]" />
+              </div>
             </div>
           ) : null}
         </div>
@@ -393,6 +431,39 @@ export default function HomePage() {
                 </button>
               );
             })}
+
+            {otherGenres.length > 0 ? (
+              <div className="relative">
+                <select
+                  value={isOtherGenreSelected ? genre : ''}
+                  onChange={(e) => handleSelectGenre(e.target.value)}
+                  aria-label="Seleccionar otros géneros"
+                  className={`cursor-pointer appearance-none rounded-lg border py-2 pl-3.5 pr-8 text-xs font-medium transition-colors focus:outline-none ${
+                    isOtherGenreSelected
+                      ? 'border-[#E50914] bg-[#E50914]/15 text-[#F8FAFC]'
+                      : 'border-[#262C3A] bg-[#151922] text-[#94A3B8] hover:bg-[#1E2433] hover:text-[#F8FAFC]'
+                  }`}
+                >
+                  <option value="" className="bg-[#151922] text-[#94A3B8]">
+                    Otros géneros
+                  </option>
+                  {otherGenres.map((itemGenre) => (
+                    <option
+                      key={itemGenre}
+                      value={itemGenre}
+                      className="bg-[#151922] text-[#F8FAFC]"
+                    >
+                      {itemGenre}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  className={`pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 ${
+                    isOtherGenreSelected ? 'text-[#F8FAFC]' : 'text-[#94A3B8]'
+                  }`}
+                />
+              </div>
+            ) : null}
           </div>
 
           <button

@@ -6,6 +6,13 @@ export const typeDefs = `#graphql
     READY
   }
 
+  enum MovieSortBy {
+    POPULARITY
+    RATING
+    YEAR_DESC
+    TITLE_ASC
+  }
+
   type SystemStatus {
     status: SystemLifecycleStatus!
     curationCompleted: Boolean!
@@ -164,7 +171,13 @@ export const typeDefs = `#graphql
     systemStatus: SystemStatus!
     users(search: String, limit: Int = 50): [UserProfile!]!
     genres: [String!]!
-    movies(search: String, genre: String, page: Int = 1, limit: Int = 20): MoviePage!
+    movies(
+      search: String
+      genre: String
+      sortBy: MovieSortBy = POPULARITY
+      page: Int = 1
+      limit: Int = 20
+    ): MoviePage!
     movie(id: ID!): MovieDetail
     recommendedMovies(userId: String!, limit: Int = 12): [MovieSummary!]!
     auditSummary: AuditSummary!

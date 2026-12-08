@@ -132,7 +132,7 @@ export const resolvers = {
       return getCachedGenres(moviesColName);
     },
 
-    async movies(_, { search, genre, page = 1, limit = 20 }) {
+    async movies(_, { search, genre, sortBy = 'POPULARITY', page = 1, limit = 20 }) {
       const { status } = await getSystemStatus();
       const isReady = status === 'READY';
       const moviesCol = getCollection(isReady ? 'movies_clean' : 'movies');
@@ -154,28 +154,39 @@ export const resolvers = {
         }
       }
 
+      const readySortMap = {
+        POPULARITY: { 'imdb.votes': -1, _id: 1 },
+        RATING: { 'imdb.rating': -1, 'imdb.votes': -1, _id: 1 },
+        YEAR_DESC: { year: -1, 'imdb.votes': -1, _id: 1 },
+        TITLE_ASC: { title: 1, _id: 1 },
+      };
+      const readySort = readySortMap[sortBy] || readySortMap.POPULARITY;
+
+      const coldStartSortMap = {
+        POPULARITY: { _sortVotes: -1, _id: 1 },
+        RATING: { _sortRating: -1, _sortVotes: -1, _id: 1 },
+        YEAR_DESC: { _sortYear: -1, _sortVotes: -1, _id: 1 },
+        TITLE_ASC: { title: 1, _id: 1 },
+      };
+      const coldStartSort = coldStartSortMap[sortBy] || coldStartSortMap.POPULARITY;
+
       const fetchDocs = isReady
-        ? moviesCol
-            .find(filter)
-            .sort({ 'imdb.votes': -1, _id: 1 })
-            .skip(skip)
-            .limit(safeLimit)
-            .toArray()
+        ? moviesCol.find(filter).sort(readySort).skip(skip).limit(safeLimit).toArray()
         : moviesCol
             .aggregate([
               { $match: filter },
-              // En Cold Start evita que imdb.votes corruptos (string) ordenen arriba de números.
+              // En Cold Start fuerza ordenamiento numérico ante campos corruptos guardados como string.
               {
                 $addFields: {
-                  _sortVotes: {
-                    $cond: [{ $isNumber: '$imdb.votes' }, '$imdb.votes', -1],
-                  },
+                  _sortVotes: { $cond: [{ $isNumber: '$imdb.votes' }, '$imdb.votes', -1] },
+                  _sortRating: { $cond: [{ $isNumber: '$imdb.rating' }, '$imdb.rating', -1] },
+                  _sortYear: { $cond: [{ $isNumber: '$year' }, '$year', -1] },
                 },
               },
-              { $sort: { _sortVotes: -1, _id: 1 } },
+              { $sort: coldStartSort },
               { $skip: skip },
               { $limit: safeLimit },
-              { $project: { _sortVotes: 0 } },
+              { $project: { _sortVotes: 0, _sortRating: 0, _sortYear: 0 } },
             ])
             .toArray();
 

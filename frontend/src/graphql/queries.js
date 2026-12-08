@@ -43,8 +43,14 @@ export const GET_GENRES = gql`
 `;
 
 export const GET_MOVIES = gql`
-  query GetMovies($search: String, $genre: String, $page: Int = 1, $limit: Int = 20) {
-    movies(search: $search, genre: $genre, page: $page, limit: $limit) {
+  query GetMovies(
+    $search: String
+    $genre: String
+    $sortBy: MovieSortBy = POPULARITY
+    $page: Int = 1
+    $limit: Int = 20
+  ) {
+    movies(search: $search, genre: $genre, sortBy: $sortBy, page: $page, limit: $limit) {
       items {
         ...MovieSummaryFields
       }
