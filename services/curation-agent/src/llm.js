@@ -7,6 +7,7 @@ const RETRY_DELAYS_MS = [4000, 8000, 16000];
 const MAX_FAILED_BATCHES = 3;
 const REQUEST_TIMEOUT_MS = 60_000;
 const MAX_JUSTIFICATION_LENGTH = 300;
+const MAX_AUDIT_COMMENT_LENGTH = 240;
 
 const UNRESOLVED_REASONS = {
   NO_API_KEY: 'No hay GEMINI_API_KEY configurada.',
@@ -142,12 +143,19 @@ export async function imputeRatings(items, generateBatch, options = {}) {
   return { accepted, unresolved, stats };
 }
 
+function commentPreview(comment) {
+  const text = String(comment ?? '');
+  return text.length > MAX_AUDIT_COMMENT_LENGTH
+    ? `${text.slice(0, MAX_AUDIT_COMMENT_LENGTH - 3)}...`
+    : text;
+}
+
 // Aplica el resultado de la imputación sobre las reseñas pendientes y lo audita
 export function applyImputation(pending, { accepted, unresolved }, audit) {
   const imputed = [];
   for (const review of pending) {
     const id = String(review._id);
-    const before = { rating: review.rating ?? null };
+    const before = { rating: review.rating ?? null, comment: commentPreview(review.comment) };
     const result = accepted.get(id);
     if (result) {
       audit.metrics.ratingsImputedByLlm += 1;
@@ -159,7 +167,7 @@ export function applyImputation(pending, { accepted, unresolved }, audit) {
     const byReason = audit.extra.ratingsUnresolvedByReason;
     byReason[reason] = (byReason[reason] ?? 0) + 1;
     audit.extra.ratingsUnresolved += 1;
-    audit.record('REVIEW', id, 'RATING_UNRESOLVED', { ...before, comment: review.comment }, null,
+    audit.record('REVIEW', id, 'RATING_UNRESOLVED', before, null,
       `${reason}: ${UNRESOLVED_REASONS[reason]}`);
   }
   return imputed;
