@@ -4,6 +4,7 @@ import {
   Award,
   Check,
   Clock,
+  Lock,
   MessageSquare,
   Plus,
   Star,
@@ -54,6 +55,7 @@ export default function MovieHero({
   movie,
   originalTitle,
   saved,
+  isReady = true,
   onToggleWatchlist,
   onScrollToReviews,
 }) {
@@ -233,14 +235,24 @@ export default function MovieHero({
             <div className="mt-7 flex flex-wrap items-center gap-3">
               <button
                 type="button"
+                disabled={!isReady}
                 onClick={onToggleWatchlist}
-                className={`inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-sm font-semibold transition-colors ${
+                title={
+                  !isReady ? 'Disponible cuando finalice la curación del catálogo' : undefined
+                }
+                className={`inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                   saved
                     ? 'border border-[#10B981]/50 bg-[#10B981]/15 text-[#10B981] hover:bg-[#10B981]/25'
                     : 'bg-[#E50914] text-white hover:bg-[#F6121D]'
                 }`}
               >
-                {saved ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+                {!isReady ? (
+                  <Lock className="h-4 w-4" />
+                ) : saved ? (
+                  <Check className="h-4 w-4" />
+                ) : (
+                  <Plus className="h-4 w-4" />
+                )}
                 {saved ? 'En mi lista' : 'Agregar a mi lista'}
               </button>
 

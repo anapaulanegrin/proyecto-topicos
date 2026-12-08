@@ -84,18 +84,33 @@ class Repository:
     def lifecycle(self) -> dict | None:
         return self.db.system_state.find_one({"_id": "lifecycle"})
 
-    def _move_status(self, source: str, target: str) -> bool:
+    def _move_status(
+        self,
+        source: str,
+        target: str,
+        progress: int | None = None,
+        stage_detail: str | None = None,
+    ) -> bool:
+        update: dict[str, object] = {"status": target, "updatedAt": now()}
+        if progress is not None:
+            update["progress"] = progress
+        update["stageDetail"] = stage_detail
         result = self.db.system_state.update_one(
             {"_id": "lifecycle", "curationCompleted": True, "status": source},
-            {"$set": {"status": target, "updatedAt": now()}},
+            {"$set": update},
         )
         return result.modified_count == 1
 
     def set_ready(self) -> bool:
-        return self._move_status("INDEXING", "READY")
+        return self._move_status("INDEXING", "READY", progress=100, stage_detail=None)
 
     def set_indexing(self) -> bool:
-        return self._move_status("READY", "INDEXING")
+        return self._move_status(
+            "READY",
+            "INDEXING",
+            progress=95,
+            stage_detail="Actualizando recomendaciones personalizadas...",
+        )
 
     def signature(self) -> Signature:
         summary = self.db.audit_logs.find_one({"_id": "summary"}, {"completedAt": 1}) or {}

@@ -16,6 +16,8 @@ export const typeDefs = `#graphql
   type SystemStatus {
     status: SystemLifecycleStatus!
     curationCompleted: Boolean!
+    progress: Int
+    stageDetail: String
   }
 
   type UserProfile {
@@ -113,7 +115,7 @@ export const typeDefs = `#graphql
     imdb: ImdbInfo
     awards: AwardsInfo
     communityRating: Float
-    reviews(page: Int = 1, limit: Int = 10): ReviewPage!
+    reviews(page: Int = 1, limit: Int = 10, prioritizeUserId: String): ReviewPage!
     similarMovies(limit: Int = 10): [MovieSummary!]!
   }
 
@@ -213,6 +215,7 @@ export const typeDefs = `#graphql
       targetLang: String = "es"
       reviewsPage: Int = 1
       reviewsLimit: Int = 10
+      prioritizeUserId: String
     ): TranslatedMovie!
   }
 

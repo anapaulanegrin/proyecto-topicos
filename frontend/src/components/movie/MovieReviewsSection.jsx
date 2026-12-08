@@ -72,7 +72,7 @@ export default function MovieReviewsSection({
     setSubmitAck(false);
 
     if (!isReady) {
-      setFormError('El sistema aún está en curación/indexación. Intentá nuevamente cuando alcance READY.');
+      setFormError('La emisión de nuevas valoraciones está pausada mientras se cura el catálogo.');
       return;
     }
     if (!activeUser?.userId) {
@@ -164,9 +164,7 @@ export default function MovieReviewsSection({
               <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-[#F59E0B]/40 bg-[#292011] p-3.5 text-xs text-[#FDE68A]">
                 <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#F59E0B]" />
                 <span>
-                  La emisión de nuevas valoraciones está pausada durante el arranque en frío y se
-                  habilitará automáticamente cuando el sistema alcance{' '}
-                  <strong className="font-mono">READY</strong>.
+                  La emisión de nuevas valoraciones está pausada mientras se cura el catálogo.
                 </span>
               </div>
             ) : null}

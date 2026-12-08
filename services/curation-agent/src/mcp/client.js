@@ -42,8 +42,11 @@ export async function connectMcp() {
     async getLifecycle() {
       return (await call('get_lifecycle')).lifecycle;
     },
-    setLifecycle(status, curationCompleted) {
-      return call('set_lifecycle', { status, curationCompleted });
+    setLifecycle(status, curationCompleted, meta = {}) {
+      const payload = { status, curationCompleted };
+      if (meta.progress !== undefined) payload.progress = meta.progress;
+      if (meta.stageDetail !== undefined) payload.stageDetail = meta.stageDetail;
+      return call('set_lifecycle', payload);
     },
     async readAll(collection) {
       const docs = [];

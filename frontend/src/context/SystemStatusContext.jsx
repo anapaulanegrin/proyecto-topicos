@@ -14,6 +14,9 @@ export function SystemStatusProvider({ children }) {
   });
 
   const status = data?.systemStatus?.status ?? 'INITIALIZING';
+  const progress =
+    typeof data?.systemStatus?.progress === 'number' ? data.systemStatus.progress : null;
+  const stageDetail = data?.systemStatus?.stageDetail ?? null;
   const isReady = status === 'READY';
   const isColdStart = Boolean(data?.systemStatus && status !== 'READY');
 
@@ -31,10 +34,12 @@ export function SystemStatusProvider({ children }) {
   const value = useMemo(
     () => ({
       status,
+      progress,
+      stageDetail,
       isReady,
       isColdStart,
     }),
-    [status, isReady, isColdStart]
+    [status, progress, stageDetail, isReady, isColdStart]
   );
 
   return (

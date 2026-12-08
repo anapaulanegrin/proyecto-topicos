@@ -22,6 +22,8 @@ export const GET_SYSTEM_STATUS = gql`
   query GetSystemStatus {
     systemStatus {
       status
+      progress
+      stageDetail
     }
   }
 `;
@@ -100,11 +102,11 @@ export const GET_MOVIE_DETAIL = gql`
 `;
 
 export const GET_MOVIE_REVIEWS = gql`
-  query GetMovieReviews($id: ID!, $page: Int = 1, $limit: Int = 10) {
+  query GetMovieReviews($id: ID!, $page: Int = 1, $limit: Int = 10, $prioritizeUserId: String) {
     movie(id: $id) {
       id
       communityRating
-      reviews(page: $page, limit: $limit) {
+      reviews(page: $page, limit: $limit, prioritizeUserId: $prioritizeUserId) {
         items {
           id
           userId
@@ -210,12 +212,14 @@ export const TRANSLATE_MOVIE = gql`
     $targetLang: String = "es"
     $reviewsPage: Int = 1
     $reviewsLimit: Int = 10
+    $prioritizeUserId: String
   ) {
     translateMovie(
       movieId: $movieId
       targetLang: $targetLang
       reviewsPage: $reviewsPage
       reviewsLimit: $reviewsLimit
+      prioritizeUserId: $prioritizeUserId
     ) {
       movieId
       originalTitle

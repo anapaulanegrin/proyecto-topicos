@@ -118,15 +118,19 @@ registerTool('get_lifecycle', 'Lee el documento de ciclo de vida', {}, async (db
 registerTool(
   'set_lifecycle',
   'Actualiza el estado del ciclo de vida',
-  { status: z.enum(['CLEANING', 'INDEXING']), curationCompleted: z.boolean() },
-  async (db, { status, curationCompleted }) => {
+  {
+    status: z.enum(['CLEANING', 'INDEXING']),
+    curationCompleted: z.boolean(),
+    progress: z.number().int().min(0).max(100).nullable().optional(),
+    stageDetail: z.string().max(200).nullable().optional(),
+  },
+  async (db, { status, curationCompleted, progress, stageDetail }) => {
+    const update = { status, curationCompleted, updatedAt: new Date() };
+    if (progress !== undefined) update.progress = progress;
+    if (stageDetail !== undefined) update.stageDetail = stageDetail;
     await db
       .collection('system_state')
-      .updateOne(
-        { _id: 'lifecycle' },
-        { $set: { status, curationCompleted, updatedAt: new Date() } },
-        { upsert: true }
-      );
+      .updateOne({ _id: 'lifecycle' }, { $set: update }, { upsert: true });
     return { ok: true };
   }
 );

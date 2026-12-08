@@ -19,7 +19,8 @@ function toLlmItems(pending, movies) {
 }
 
 // Reglas R1-R8 e imputación en memoria, sin acceso a datos
-export async function curate(rawMovies, rawReviews, generateBatch, llmInfo) {
+export async function curate(rawMovies, rawReviews, generateBatch, llmInfo, options = {}) {
+  const onProgress = options.onProgress ?? null;
   const audit = createAudit();
 
   const normalized = rawMovies.map((movie) => normalizeMovie(movie, audit));
@@ -34,7 +35,18 @@ export async function curate(rawMovies, rawReviews, generateBatch, llmInfo) {
   );
 
   log(`Reseñas sin rating válido: ${pending.length}`);
-  const imputation = await imputeRatings(toLlmItems(pending, movies), generateBatch, { log });
+  if (onProgress) {
+    await onProgress(10, 'Completando reseñas sin calificación con IA...');
+  }
+  const imputation = await imputeRatings(toLlmItems(pending, movies), generateBatch, {
+    log,
+    onProgress: onProgress
+      ? async ({ completed, total }) => {
+          const pct = total > 0 ? 10 + Math.round((completed / total) * 80) : 90;
+          await onProgress(pct, 'Completando reseñas sin calificación con IA...');
+        }
+      : null,
+  });
   const reviews = [...rated, ...applyImputation(pending, imputation, audit)];
   audit.extra.anonymousReviews = reviews.filter((review) => !review.user_id).length;
 
