@@ -374,7 +374,7 @@ export default function MovieDetailPage() {
         </div>
 
         <div className="mt-5">
-          {isColdStart || !isReady ? (
+          {isColdStart ? (
             <div className="flex items-center gap-4 rounded-xl border border-[#262C3A] bg-[#151922]/80 px-5 py-6">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#F59E0B]/40 bg-[#292011] text-[#F59E0B]">
                 <Lock className="h-4 w-4" />
@@ -387,6 +387,15 @@ export default function MovieDetailPage() {
                   El motor híbrido TF-IDF se habilitará automáticamente al finalizar la indexación.
                 </p>
               </div>
+            </div>
+          ) : !isReady ? (
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+              {Array.from({ length: 5 }, (_, idx) => (
+                <div
+                  key={idx}
+                  className="aspect-[2/3] animate-pulse rounded-xl border border-[#262C3A]/70 bg-[#151922]"
+                />
+              ))}
             </div>
           ) : similarMovies.length === 0 ? (
             <div className="rounded-xl border border-[#262C3A] bg-[#151922]/70 px-5 py-6 text-sm text-[#94A3B8]">

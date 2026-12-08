@@ -170,7 +170,7 @@ export default function MovieReviewsSection({
               </div>
             ) : null}
 
-            {isColdStart || !isReady ? (
+            {isColdStart ? (
               <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-[#F59E0B]/40 bg-[#292011] p-3.5 text-xs text-[#FDE68A]">
                 <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#F59E0B]" />
                 <span>

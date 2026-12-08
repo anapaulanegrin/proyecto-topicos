@@ -154,15 +154,32 @@ export const resolvers = {
         }
       }
 
-      const [docs, total] = await Promise.all([
-        moviesCol
-          .find(filter)
-          .sort({ 'imdb.votes': -1, _id: 1 })
-          .skip(skip)
-          .limit(safeLimit)
-          .toArray(),
-        moviesCol.countDocuments(filter),
-      ]);
+      const fetchDocs = isReady
+        ? moviesCol
+            .find(filter)
+            .sort({ 'imdb.votes': -1, _id: 1 })
+            .skip(skip)
+            .limit(safeLimit)
+            .toArray()
+        : moviesCol
+            .aggregate([
+              { $match: filter },
+              // En Cold Start evita que imdb.votes corruptos (string) ordenen arriba de números.
+              {
+                $addFields: {
+                  _sortVotes: {
+                    $cond: [{ $isNumber: '$imdb.votes' }, '$imdb.votes', -1],
+                  },
+                },
+              },
+              { $sort: { _sortVotes: -1, _id: 1 } },
+              { $skip: skip },
+              { $limit: safeLimit },
+              { $project: { _sortVotes: 0 } },
+            ])
+            .toArray();
+
+      const [docs, total] = await Promise.all([fetchDocs, moviesCol.countDocuments(filter)]);
 
       return {
         items: docs.map(mapMovieSummary),

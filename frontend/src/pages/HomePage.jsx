@@ -255,12 +255,12 @@ export default function HomePage() {
             </div>
 
             <div className="flex items-center gap-2.5 self-start sm:self-end">
-              {isColdStart || !isReady ? (
+              {isColdStart ? (
                 <div className="inline-flex items-center gap-2 rounded-lg border border-[#F59E0B]/30 bg-[#1A1610] px-3.5 py-2 text-xs font-medium text-[#CBD5E1]">
                   <Lock className="h-3.5 w-3.5 text-[#E50914]" />
                   <span>Personalización en espera</span>
                 </div>
-              ) : recommendedMovies.length > 5 ? (
+              ) : isReady && recommendedMovies.length > 5 ? (
                 <div className="hidden items-center gap-1.5 sm:flex">
                   <button
                     type="button"
@@ -284,14 +284,14 @@ export default function HomePage() {
           </div>
 
           <div className="mt-6">
-            {isColdStart || !isReady ? (
+            {isColdStart ? (
               <RecommendedSkeletonGrid
                 locked
                 onExplore={() =>
                   catalogRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
                 }
               />
-            ) : recLoading && recommendedMovies.length === 0 ? (
+            ) : !isReady || (recLoading && recommendedMovies.length === 0) ? (
               <RecommendedSkeletonGrid />
             ) : recError && recommendedMovies.length === 0 ? (
               <div className="rounded-xl border border-[#262C3A] bg-[#151922] p-6 text-center text-sm text-[#94A3B8]">
@@ -496,13 +496,8 @@ export default function HomePage() {
           ) : (
             <>
               <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-                {catalogItems.map((movie, idx) => (
-                  <MovieCard
-                    key={movie.id}
-                    movie={movie}
-                    variant="catalog"
-                    isPopular={page === 1 && !search && idx < 5 && (movie.imdb?.votes || 0) > 100000}
-                  />
+                {catalogItems.map((movie) => (
+                  <MovieCard key={movie.id} movie={movie} variant="catalog" />
                 ))}
               </div>
 

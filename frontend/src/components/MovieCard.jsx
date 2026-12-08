@@ -7,7 +7,6 @@ export default function MovieCard({
   movie,
   variant = 'catalog',
   rank,
-  isPopular = false,
   className = '',
 }) {
   if (!movie) return null;
@@ -94,13 +93,6 @@ export default function MovieCard({
               <span className="text-[11px] font-normal text-[#94A3B8]">
                 {imdbRating ? 'IMDb' : 'Com.'}
               </span>
-            </div>
-          ) : null}
-
-          {isPopular && variant === 'catalog' ? (
-            <div className="absolute bottom-2.5 left-2.5 z-10 inline-flex items-center gap-1.5 rounded border border-white/10 bg-[#0B0D12]/85 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#F8FAFC] backdrop-blur-sm">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#E50914]" />
-              Popular
             </div>
           ) : null}
 
