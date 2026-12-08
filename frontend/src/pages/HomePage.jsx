@@ -543,7 +543,7 @@ export default function HomePage() {
           ) : moviesError && catalogItems.length === 0 ? (
             <div className="rounded-2xl border border-[#E50914]/30 bg-[#151922] p-8 text-center">
               <p className="text-sm font-semibold text-[#F8FAFC]">
-                Error al consultar el catálogo en el API Gateway GraphQL
+                No pudimos cargar el catálogo en este momento
               </p>
               <p className="mt-1 text-xs text-[#94A3B8]">{moviesError.message}</p>
             </div>

@@ -24,26 +24,47 @@ async function runCuration(mcp) {
   }
   log(`Crudas leídas: ${rawMovies.length} películas y ${rawReviews.length} reseñas`);
 
-  await mcp.setLifecycle('CLEANING', false);
+  await mcp.setLifecycle('CLEANING', false, {
+    progress: 5,
+    stageDetail: 'Limpiando y organizando el catálogo de películas...',
+  });
   await mcp.resetCleanCollections();
+
+  const reportProgress = async (progress, stageDetail) => {
+    try {
+      await mcp.setLifecycle('CLEANING', false, { progress, stageDetail });
+    } catch {
+      // Un fallo al reportar progreso visual no debe interrumpir la curación.
+    }
+  };
 
   const hasKey = Boolean(config.geminiApiKey);
   const generateBatch = hasKey
     ? createGeminiGenerator(config.geminiApiKey, config.geminiModel)
     : null;
-  const { movies, reviews, auditEntries, summary } = await curate(rawMovies, rawReviews, generateBatch, {
-    enabled: hasKey,
-    model: config.geminiModel,
-  });
+  const { movies, reviews, auditEntries, summary } = await curate(
+    rawMovies,
+    rawReviews,
+    generateBatch,
+    {
+      enabled: hasKey,
+      model: config.geminiModel,
+    },
+    { onProgress: reportProgress }
+  );
 
   log(`Escribiendo ${reviews.length} reseñas, ${movies.length} películas y ${auditEntries.length} detalles`);
+  await reportProgress(92, 'Guardando el catálogo curado...');
   await mcp.writeCleanDocs('reviews_clean', reviews);
   await mcp.writeCleanDocs('movies_clean', movies);
   await mcp.writeAuditDetails(auditEntries);
   await mcp.writeAuditSummary(summary);
 
   const publisher = await createCatalogPublisher();
-  await mcp.setLifecycle('INDEXING', true);
+  await mcp.setLifecycle('INDEXING', true, {
+    progress: 95,
+    stageDetail: 'Catálogo curado · Generando recomendaciones personalizadas...',
+  });
   await publishAndClose(publisher);
 
   log(`Curación completada: ${summary.moviesFinal} películas y ${summary.reviewsFinal} reseñas curadas`);

@@ -47,13 +47,24 @@ export async function getSystemStatus() {
     return {
       status: 'INITIALIZING',
       curationCompleted: false,
+      progress: null,
+      stageDetail: null,
     };
   }
   const validStatuses = new Set(['INITIALIZING', 'CLEANING', 'INDEXING', 'READY']);
   const status = validStatuses.has(doc.status) ? doc.status : 'INITIALIZING';
+  const rawProgress = Number(doc.progress);
+  const progress =
+    Number.isFinite(rawProgress) && rawProgress >= 0 && rawProgress <= 100
+      ? Math.round(rawProgress)
+      : null;
+  const stageDetail =
+    typeof doc.stageDetail === 'string' && doc.stageDetail.trim() ? doc.stageDetail.trim() : null;
   return {
     status,
     curationCompleted: Boolean(doc.curationCompleted),
+    progress,
+    stageDetail,
   };
 }
 

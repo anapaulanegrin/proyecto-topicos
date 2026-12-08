@@ -99,6 +99,7 @@ async function processBatch(batch, generateBatch, accepted, { sleep, log }) {
 export async function imputeRatings(items, generateBatch, options = {}) {
   const sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const log = options.log ?? (() => {});
+  const onProgress = options.onProgress ?? null;
   const accepted = new Map();
   const unresolved = new Map();
   const stats = { batches: 0, failedBatches: 0 };
@@ -118,6 +119,9 @@ export async function imputeRatings(items, generateBatch, options = {}) {
     const { pending, reason } = await processBatch(batch, generateBatch, accepted, { sleep, log });
     const resolved = batch.length - pending.size;
     log(`Lote ${stats.batches}/${totalBatches}: ${resolved}/${batch.length} ratings imputados`);
+    if (onProgress) {
+      await onProgress({ completed: stats.batches, total: totalBatches });
+    }
     if (pending.size === 0) {
       consecutiveFailures = 0;
       continue;

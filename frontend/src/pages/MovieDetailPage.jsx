@@ -59,7 +59,12 @@ export default function MovieDetailPage() {
     loading: reviewsLoading,
     refetch: refetchReviews,
   } = useQuery(GET_MOVIE_REVIEWS, {
-    variables: { id, page: reviewsPage, limit: REVIEWS_PER_PAGE },
+    variables: {
+      id,
+      page: reviewsPage,
+      limit: REVIEWS_PER_PAGE,
+      prioritizeUserId: activeUser?.userId || undefined,
+    },
     fetchPolicy: 'cache-and-network',
   });
 
@@ -106,6 +111,7 @@ export default function MovieDetailPage() {
             targetLang: langCode,
             reviewsPage: pageNum,
             reviewsLimit: REVIEWS_PER_PAGE,
+            prioritizeUserId: activeUser?.userId || undefined,
           },
         });
         if (result.error) throw result.error;
@@ -150,7 +156,7 @@ export default function MovieDetailPage() {
         );
       }
     },
-    [movie?.id, runTranslate]
+    [movie?.id, activeUser?.userId, runTranslate]
   );
 
   async function handleTranslate(langCode = targetLang) {
@@ -258,7 +264,10 @@ export default function MovieDetailPage() {
         movie={movie}
         originalTitle={activeTranslation?.originalTitle}
         saved={isInWatchlist(movie.id)}
-        onToggleWatchlist={() => toggleWatchlist(movie)}
+        isReady={isReady}
+        onToggleWatchlist={() => {
+          if (isReady) toggleWatchlist(movie);
+        }}
         onScrollToReviews={() =>
           reviewFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
         }
@@ -381,10 +390,10 @@ export default function MovieDetailPage() {
               </div>
               <div>
                 <p className="text-sm font-semibold text-[#F8FAFC]">
-                  Películas similares bloqueadas durante el arranque en frío
+                  Películas similares en preparación
                 </p>
                 <p className="mt-0.5 text-xs text-[#94A3B8]">
-                  El motor híbrido TF-IDF se habilitará automáticamente al finalizar la indexación.
+                  Se habilitarán automáticamente cuando finalice la curación e indexación del catálogo.
                 </p>
               </div>
             </div>

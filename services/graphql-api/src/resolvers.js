@@ -403,8 +403,11 @@ export const resolvers = {
       };
     },
 
-    async translateMovie(_, { movieId, targetLang = 'es', reviewsPage = 1, reviewsLimit = 10 }) {
-      return translateMovieWithLlm(movieId, targetLang, reviewsPage, reviewsLimit);
+    async translateMovie(
+      _,
+      { movieId, targetLang = 'es', reviewsPage = 1, reviewsLimit = 10, prioritizeUserId }
+    ) {
+      return translateMovieWithLlm(movieId, targetLang, reviewsPage, reviewsLimit, prioritizeUserId);
     },
   },
 
@@ -413,7 +416,7 @@ export const resolvers = {
       const { status } = await getSystemStatus();
       if (status !== 'READY') {
         throw new GraphQLError(
-          `El catálogo aún está en estado ${status}. El envío de nuevas reseñas se habilitará cuando el sistema alcance READY.`,
+          'La emisión de nuevas valoraciones está pausada mientras se cura el catálogo.',
           { extensions: { code: 'SYSTEM_NOT_READY', status } }
         );
       }
@@ -472,7 +475,7 @@ export const resolvers = {
   },
 
   MovieDetail: {
-    async reviews(parent, { page = 1, limit = 10 }) {
+    async reviews(parent, { page = 1, limit = 10, prioritizeUserId }) {
       const objId = toObjectId(parent.id);
       if (!objId) {
         return { items: [], total: 0, page: 1, limit, totalPages: 1 };
@@ -485,6 +488,8 @@ export const resolvers = {
       const safePage = Math.max(1, Math.trunc(Number(page) || 1));
       const safeLimit = Math.max(1, Math.min(Math.trunc(Number(limit) || 10), 50));
       const skip = (safePage - 1) * safeLimit;
+      const cleanPriorityUser =
+        typeof prioritizeUserId === 'string' ? prioritizeUserId.trim() : '';
 
       const filter = isReady
         ? { movie_id: objId }
@@ -493,15 +498,29 @@ export const resolvers = {
             rating: { $in: [1, 2, 3, 4, 5, '1', '2', '3', '4', '5'] },
           };
 
-      const [docs, total] = await Promise.all([
-        reviewsCol
-          .find(filter, { projection: { user_email: 0 } })
-          .sort({ date: -1, _id: -1 })
-          .skip(skip)
-          .limit(safeLimit)
-          .toArray(),
-        reviewsCol.countDocuments(filter),
-      ]);
+      const docsPromise = cleanPriorityUser
+        ? reviewsCol
+            .aggregate([
+              { $match: filter },
+              {
+                $addFields: {
+                  isOwnReview: { $cond: [{ $eq: ['$user_id', cleanPriorityUser] }, 1, 0] },
+                },
+              },
+              { $sort: { isOwnReview: -1, date: -1, _id: -1 } },
+              { $skip: skip },
+              { $limit: safeLimit },
+              { $project: { user_email: 0, isOwnReview: 0 } },
+            ])
+            .toArray()
+        : reviewsCol
+            .find(filter, { projection: { user_email: 0 } })
+            .sort({ date: -1, _id: -1 })
+            .skip(skip)
+            .limit(safeLimit)
+            .toArray();
+
+      const [docs, total] = await Promise.all([docsPromise, reviewsCol.countDocuments(filter)]);
 
       return {
         items: docs.map(mapReview),
