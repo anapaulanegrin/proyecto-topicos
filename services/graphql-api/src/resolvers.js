@@ -175,12 +175,42 @@ export const resolvers = {
         : moviesCol
             .aggregate([
               { $match: filter },
-              // En Cold Start fuerza ordenamiento numérico ante campos corruptos guardados como string.
+              // En Cold Start ordena solo valores numéricos dentro de rango válido.
               {
                 $addFields: {
-                  _sortVotes: { $cond: [{ $isNumber: '$imdb.votes' }, '$imdb.votes', -1] },
-                  _sortRating: { $cond: [{ $isNumber: '$imdb.rating' }, '$imdb.rating', -1] },
-                  _sortYear: { $cond: [{ $isNumber: '$year' }, '$year', -1] },
+                  _sortVotes: {
+                    $cond: [
+                      { $and: [{ $isNumber: '$imdb.votes' }, { $gte: ['$imdb.votes', 0] }] },
+                      '$imdb.votes',
+                      -1,
+                    ],
+                  },
+                  _sortRating: {
+                    $cond: [
+                      {
+                        $and: [
+                          { $isNumber: '$imdb.rating' },
+                          { $gte: ['$imdb.rating', 0] },
+                          { $lte: ['$imdb.rating', 10] },
+                        ],
+                      },
+                      '$imdb.rating',
+                      -1,
+                    ],
+                  },
+                  _sortYear: {
+                    $cond: [
+                      {
+                        $and: [
+                          { $isNumber: '$year' },
+                          { $gte: ['$year', 1850] },
+                          { $lte: ['$year', 2035] },
+                        ],
+                      },
+                      '$year',
+                      -1,
+                    ],
+                  },
                 },
               },
               { $sort: coldStartSort },
