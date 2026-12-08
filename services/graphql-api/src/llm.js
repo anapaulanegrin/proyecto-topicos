@@ -7,6 +7,8 @@ import { getCollection, getSystemStatus, toObjectId } from './db.js';
 import { escapeRegex, mapMovieDetail, mapMovieSummary, mapReview } from './mappers.js';
 import { getSimilarMovieIds } from './recommenderClient.js';
 
+const LLM_TIMEOUT_MS = 45_000;
+
 function getGeminiModel() {
   if (!config.geminiApiKey) {
     throw new GraphQLError(
@@ -16,6 +18,26 @@ function getGeminiModel() {
   }
   const google = createGoogleGenerativeAI({ apiKey: config.geminiApiKey });
   return google(config.geminiModel);
+}
+
+async function generateStructured(options, contextLabel) {
+  try {
+    const { object } = await generateObject({
+      ...options,
+      abortSignal: AbortSignal.timeout(LLM_TIMEOUT_MS),
+    });
+    return object;
+  } catch (error) {
+    if (error instanceof GraphQLError) throw error;
+    const isTimeout = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+    console.error(`[graphql-api:llm] Error en ${contextLabel}:`, error?.message || error);
+    throw new GraphQLError(
+      isTimeout
+        ? 'El servicio de IA tardó demasiado en responder. Por favor, intentá nuevamente.'
+        : 'No se pudo completar la consulta con el servicio de IA en este momento. Intentá nuevamente.',
+      { extensions: { code: isTimeout ? 'LLM_TIMEOUT' : 'LLM_ERROR' } }
+    );
+  }
 }
 
 const translationSchema = z.object({
@@ -92,24 +114,35 @@ export async function translateMovieWithLlm(
 
   const reviews = reviewDocs.map(mapReview);
 
-  const { object } = await generateObject({
-    model,
-    schema: translationSchema,
-    prompt: [
-      `Traduce al idioma "${targetLang}" la sinopsis y las reseñas de la película "${detail.title}".`,
-      'Reglas estrictas:',
-      '- Preserva el título original de la película y nombres propios de actores, directores y personajes.',
-      '- Mantén exactamente el mismo id en cada reseña.',
-      '- Si plot o fullplot es null, devuélvelo como null.',
-      '',
-      'Datos a traducir (JSON):',
-      JSON.stringify({
-        originalTitle: detail.title,
-        plot: detail.plot,
-        fullplot: detail.fullplot,
-        reviews: reviews.map((r) => ({ id: r.id, comment: r.comment })),
-      }),
-    ].join('\n'),
+  const object = await generateStructured(
+    {
+      model,
+      schema: translationSchema,
+      prompt: [
+        `Traduce al idioma "${targetLang}" la sinopsis y las reseñas de la película "${detail.title}".`,
+        'Reglas estrictas:',
+        '- Preserva el título original de la película y nombres propios de actores, directores y personajes.',
+        '- Mantén exactamente el mismo id en cada reseña.',
+        '- Si plot o fullplot es null, devuélvelo como null.',
+        '',
+        'Datos a traducir (JSON):',
+        JSON.stringify({
+          originalTitle: detail.title,
+          plot: detail.plot,
+          fullplot: detail.fullplot,
+          reviews: reviews.map((r) => ({ id: r.id, comment: r.comment })),
+        }),
+      ].join('\n'),
+    },
+    'translateMovie'
+  );
+
+  const expectedReviewIds = new Set(reviews.map((r) => r.id));
+  const seenReviewIds = new Set();
+  const safeReviews = (object.reviews || []).filter((r) => {
+    if (!expectedReviewIds.has(r.id) || seenReviewIds.has(r.id)) return false;
+    seenReviewIds.add(r.id);
+    return true;
   });
 
   return {
@@ -118,7 +151,7 @@ export async function translateMovieWithLlm(
     targetLang,
     plot: object.plot,
     fullplot: object.fullplot,
-    reviews: object.reviews,
+    reviews: safeReviews,
   };
 }
 
@@ -190,28 +223,31 @@ function extractSagaPrefix(title) {
 }
 
 async function planCatalogSearch(model, message, historyContext) {
-  const { object } = await generateObject({
-    model,
-    schema: searchPlanSchema,
-    prompt: [
-      'Convierte la consulta de cine del usuario en un plan de búsqueda estructurado en inglés para consultar una base MongoDB (sample_mflix).',
-      'Reglas:',
-      `- genres: elige solo valores exactos de [${VALID_GENRES.join(', ')}]. Para consultas infantiles/niños/ninios/chicos/familiares usa ["Family", "Animation"].`,
-      `- rated: elige solo valores exactos de [${VALID_RATED.join(', ')}]. Si pide ATP, todo público o infantiles/niños incluye ["G", "PG"]. Si no menciona edad ni público infantil, déjalo vacío [].`,
-      '- yearMin / yearMax: completa solo si menciona un año o década (ej. años 90 -> 1990 y 1999); si no, null.',
-      '- titleOrPersonTerms: directores, actores o títulos concretos sobre los que el usuario pregunta directamente (ej. "¿Qué tienen en común Inception e Interstellar?" o "películas de Nolan"). NO pongas aquí películas que el usuario dijo que ya vio o le gustaron solo como referencia para pedir similares.',
-      '- excludeTitles: títulos o nombres de sagas que el usuario dice que ya vio o le gustaron para pedir algo parecido (ej. "me gustó Harry Potter" -> excludeTitles: ["Harry Potter"], genres: ["Fantasy", "Adventure"], strictThemeMatch: false). Si pregunta para comparar películas, déjalo vacío [].',
-      '- plotKeywordsEn: palabras clave simples en inglés (raíz corta, sin artículos) para buscar en plot/fullplot (ej. "wizard", "school", "twist", "space"). Déjalo vacío [] si solo pidió un género, audiencia general o similares a un título.',
-      '- strictThemeMatch: true solo si pidió una trama/tema muy concreto (ej. "magos en un colegio", "pingüinos astronautas en Marte"); false si pidió un género, época, audiencia general o similares a una película que le gustó.',
-      '- isOpenEnded: true solo si el usuario no indicó ningún criterio concreto (ej. "recomendame algo bueno", "sorprendeme").',
-      '- Si el usuario responde afirmativamente ("sí", "dale", "mostrame") a una propuesta previa del asistente, establece strictThemeMatch: false, extrae los géneros de esa propuesta previa y deja plotKeywordsEn vacío [] salvo que haya nombrado un tema puntual.',
-      '',
-      historyContext,
-      `Consulta actual del usuario: "${message}"`,
-    ]
-      .filter(Boolean)
-      .join('\n'),
-  });
+  const object = await generateStructured(
+    {
+      model,
+      schema: searchPlanSchema,
+      prompt: [
+        'Convierte la consulta de cine del usuario en un plan de búsqueda estructurado en inglés para consultar una base MongoDB (sample_mflix).',
+        'Reglas:',
+        `- genres: elige solo valores exactos de [${VALID_GENRES.join(', ')}]. Para consultas infantiles/niños/ninios/chicos/familiares usa ["Family", "Animation"].`,
+        `- rated: elige solo valores exactos de [${VALID_RATED.join(', ')}]. Si pide ATP, todo público o infantiles/niños incluye ["G", "PG"]. Si no menciona edad ni público infantil, déjalo vacío [].`,
+        '- yearMin / yearMax: completa solo si menciona un año o década (ej. años 90 -> 1990 y 1999); si no, null.',
+        '- titleOrPersonTerms: directores, actores o títulos concretos sobre los que el usuario pregunta directamente (ej. "¿Qué tienen en común Inception e Interstellar?" o "películas de Nolan"). NO pongas aquí películas que el usuario dijo que ya vio o le gustaron solo como referencia para pedir similares.',
+        '- excludeTitles: títulos o nombres de sagas que el usuario dice que ya vio o le gustaron para pedir algo parecido (ej. "me gustó Harry Potter" -> excludeTitles: ["Harry Potter"], genres: ["Fantasy", "Adventure"], strictThemeMatch: false). Si pregunta para comparar películas, déjalo vacío [].',
+        '- plotKeywordsEn: palabras clave simples en inglés (raíz corta, sin artículos) para buscar en plot/fullplot (ej. "wizard", "school", "twist", "space"). Déjalo vacío [] si solo pidió un género, audiencia general o similares a un título.',
+        '- strictThemeMatch: true solo si pidió una trama/tema muy concreto (ej. "magos en un colegio", "pingüinos astronautas en Marte"); false si pidió un género, época, audiencia general o similares a una película que le gustó.',
+        '- isOpenEnded: true solo si el usuario no indicó ningún criterio concreto (ej. "recomendame algo bueno", "sorprendeme").',
+        '- Si el usuario responde afirmativamente ("sí", "dale", "mostrame") a una propuesta previa del asistente, establece strictThemeMatch: false, extrae los géneros de esa propuesta previa y deja plotKeywordsEn vacío [] salvo que haya nombrado un tema puntual.',
+        '',
+        historyContext,
+        `Consulta actual del usuario: "${message}"`,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    },
+    'planCatalogSearch'
+  );
 
   const validGenreSet = new Set(VALID_GENRES);
   const validRatedSet = new Set(VALID_RATED);
@@ -559,34 +595,38 @@ export async function askCinephileWithLlm(message, userId, history = []) {
       : '';
 
   // Paso 3: Gemini selecciona películas válidas del contexto y redacta la respuesta en español.
-  const { object } = await generateObject({
-    model,
-    schema: cinephileSchema,
-    prompt: [
-      'Eres el asistente cinéfilo experto de DCIC-Flix26. Responde siempre en español de forma cercana, clara y honesta.',
-      'Reglas estrictas:',
-      '- Recomienda ÚNICAMENTE películas del catálogo de contexto que cumplan genuinamente con lo que pide el usuario.',
-      '- Si el catálogo de contexto está vacío o ninguna película coincide de verdad con la consulta, dilo con amabilidad, devuelve suggestedMovieIds vacío ([]) sin adjuntar tarjetas forzadas, y pregúntale si le gustaría explorar un género o temática parecida disponible para recomendárselas si dice que sí.',
-      '- Si en la conversación previa le ofreciste explorar una alternativa y el usuario responde afirmativamente, ahora sí recomienda películas del catálogo de contexto que correspondan a esa alternativa.',
-      '- Si hay varias películas de la misma saga o franquicia, recomienda primero la entrega inicial cronológica (la de menor año), salvo que el usuario pida explícitamente una secuela.',
-      '- Nunca recomiendes ni incluyas en suggestedMovieIds una película o saga que el usuario dijo que ya vio o le gustó para pedir similares.',
-      '- Nunca menciones expresiones internas como "catálogo de contexto", "JSON" ni "IDs"; hablá de forma natural sobre nuestro catálogo.',
-      '- Devuelve en suggestedMovieIds únicamente los IDs exactos (campo `id`) de las películas del catálogo que recomiendes.',
-      '',
-      userContext,
-      excludedContext,
-      historyContext,
-      `Catálogo disponible (contexto): ${JSON.stringify(catalogContext)}`,
-      '',
-      `Consulta actual del usuario: "${trimmed}"`,
-    ]
-      .filter(Boolean)
-      .join('\n'),
-  });
+  const object = await generateStructured(
+    {
+      model,
+      schema: cinephileSchema,
+      prompt: [
+        'Eres el asistente cinéfilo experto de DCIC-Flix26. Responde siempre en español de forma cercana, clara y honesta.',
+        'Reglas estrictas:',
+        '- Recomienda ÚNICAMENTE películas del catálogo de contexto que cumplan genuinamente con lo que pide el usuario.',
+        '- Si el catálogo de contexto está vacío o ninguna película coincide de verdad con la consulta, dilo con amabilidad, devuelve suggestedMovieIds vacío ([]) sin adjuntar tarjetas forzadas, y pregúntale si le gustaría explorar un género o temática parecida disponible para recomendárselas si dice que sí.',
+        '- Si en la conversación previa le ofreciste explorar una alternativa y el usuario responde afirmativamente, ahora sí recomienda películas del catálogo de contexto que correspondan a esa alternativa.',
+        '- Si hay varias películas de la misma saga o franquicia, recomienda primero la entrega inicial cronológica (la de menor año), salvo que el usuario pida explícitamente una secuela.',
+        '- Nunca recomiendes ni incluyas en suggestedMovieIds una película o saga que el usuario dijo que ya vio o le gustó para pedir similares.',
+        '- Nunca menciones expresiones internas como "catálogo de contexto", "JSON" ni "IDs"; hablá de forma natural sobre nuestro catálogo.',
+        '- Devuelve en suggestedMovieIds únicamente los IDs exactos (campo `id`) de las películas del catálogo que recomiendes.',
+        '',
+        userContext,
+        excludedContext,
+        historyContext,
+        `Catálogo disponible (contexto): ${JSON.stringify(catalogContext)}`,
+        '',
+        `Consulta actual del usuario: "${trimmed}"`,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    },
+    'askCinephile'
+  );
 
   const validMap = new Map(candidateDocs.map((doc) => [String(doc._id), mapMovieSummary(doc)]));
-  const suggestedMovies = (object.suggestedMovieIds || [])
-    .map((id) => validMap.get(String(id)))
+  const uniqueSuggestedIds = Array.from(new Set((object.suggestedMovieIds || []).map(String)));
+  const suggestedMovies = uniqueSuggestedIds
+    .map((id) => validMap.get(id))
     .filter(Boolean);
 
   return {

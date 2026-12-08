@@ -44,7 +44,7 @@ async function getCachedUsers(reviewsCollectionName) {
 
   const docs = await getCollection(reviewsCollectionName)
     .aggregate([
-      { $match: { user_id: { $type: 'string', $ne: '' } } },
+      { $match: { user_id: { $type: 'string', $nin: ['', 'usr_0000'] } } },
       {
         $group: {
           _id: '$user_id',
@@ -436,8 +436,8 @@ export const resolvers = {
 
       const cleanUserId = String(userId || '').trim();
       const cleanUserName = String(userName || '').trim();
-      if (!cleanUserId || !cleanUserName) {
-        throw new GraphQLError('userId y userName son obligatorios.', {
+      if (!cleanUserId || !cleanUserName || cleanUserId === 'usr_0000') {
+        throw new GraphQLError('Debe seleccionar un usuario válido para publicar una reseña.', {
           extensions: { code: 'BAD_USER_INPUT' },
         });
       }

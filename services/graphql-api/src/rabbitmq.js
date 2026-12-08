@@ -10,7 +10,7 @@ const MAX_RETRIES = 15;
 const RETRY_DELAY_MS = 2000;
 
 async function setupChannel(conn) {
-  const ch = await conn.createChannel();
+  const ch = await conn.createConfirmChannel();
   await ch.assertQueue(config.interactionsQueue, { durable: true });
   ch.on('error', (err) => {
     console.error('[graphql-api] Error en canal RabbitMQ:', err.message);
@@ -86,6 +86,7 @@ export async function publishInteraction(payload) {
   if (!sent) {
     await new Promise((resolve) => channel.once('drain', resolve));
   }
+  await channel.waitForConfirms();
 }
 
 export async function disconnectRabbitMQ() {

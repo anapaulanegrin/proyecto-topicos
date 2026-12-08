@@ -10,7 +10,13 @@ export class PermanentMessageError extends Error {
 
 const interactionSchema = z.object({
   eventId: z.string().trim().min(1),
-  userId: z.string().trim().min(1),
+  userId: z
+    .string()
+    .trim()
+    .min(1)
+    .refine((val) => val !== 'usr_0000', {
+      message: 'userId anónimo (usr_0000) no puede publicar reseñas',
+    }),
   userName: z.string().trim().min(1),
   movieId: z
     .string()
