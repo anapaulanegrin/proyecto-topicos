@@ -12,20 +12,10 @@ import {
 } from 'lucide-react';
 import { SUBMIT_REVIEW } from '../../graphql/mutations.js';
 import { getUserInitials } from '../../context/UserContext.jsx';
+import { formatReviewDate } from '../../utils/formatDate.js';
 import StarRating from '../StarRating.jsx';
 import Pagination from '../Pagination.jsx';
 import TranslationControls from './TranslationControls.jsx';
-
-function formatReviewDate(dateStr) {
-  if (!dateStr) return '';
-  const parsed = new Date(dateStr);
-  if (Number.isNaN(parsed.getTime())) return dateStr;
-  return new Intl.DateTimeFormat('es-AR', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  }).format(parsed);
-}
 
 export default function MovieReviewsSection({
   movieId,

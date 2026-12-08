@@ -14,7 +14,6 @@ export function SystemStatusProvider({ children }) {
   });
 
   const status = data?.systemStatus?.status ?? 'INITIALIZING';
-  const curationCompleted = Boolean(data?.systemStatus?.curationCompleted);
   const isReady = status === 'READY';
   const isColdStart = Boolean(data?.systemStatus && status !== 'READY');
 
@@ -32,11 +31,10 @@ export function SystemStatusProvider({ children }) {
   const value = useMemo(
     () => ({
       status,
-      curationCompleted,
       isReady,
       isColdStart,
     }),
-    [status, curationCompleted, isReady, isColdStart]
+    [status, isReady, isColdStart]
   );
 
   return (

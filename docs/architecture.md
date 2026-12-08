@@ -230,6 +230,13 @@ enum SystemLifecycleStatus {
   READY
 }
 
+enum MovieSortBy {
+  POPULARITY
+  RATING
+  YEAR_DESC
+  TITLE_ASC
+}
+
 type SystemStatus {
   status: SystemLifecycleStatus!
   curationCompleted: Boolean!
@@ -241,6 +248,7 @@ type UserProfile {
 }
 
 type ImdbInfo {
+  id: Int
   rating: Float
   votes: Int
 }
@@ -296,6 +304,24 @@ type MovieDetail {
   similarMovies(limit: Int = 10): [MovieSummary!]!
 }
 
+type AuditMetrics {
+  moviesDeduplicated: Int!
+  yearsNormalized: Int!
+  runtimesFixed: Int!
+  genresNormalized: Int!
+  imdbRatingsFixed: Int!
+  imdbVotesNormalized: Int!
+  titlesTrimmed: Int!
+  spamReviewsPurged: Int!
+  datesNormalized: Int!
+  orphanReviewsRemoved: Int!
+  duplicateVotesResolved: Int!
+  ratingsCastFromString: Int!
+  usersAnonymized: Int!
+  ratingsImputedByLlm: Int!
+  ratingsUnresolved: Int!
+}
+
 type AuditSummary {
   moviesInitial: Int!
   moviesFinal: Int!
@@ -305,16 +331,22 @@ type AuditSummary {
   completedAt: String
 }
 
+input ChatTurnInput {
+  role: String!
+  content: String!
+}
+
 type Query {
   systemStatus: SystemStatus!
   users(search: String, limit: Int = 50): [UserProfile!]!
   genres: [String!]!
-  movies(search: String, genre: String, page: Int = 1, limit: Int = 20): MoviePage!
+  movies(search: String, genre: String, sortBy: MovieSortBy = POPULARITY, page: Int = 1, limit: Int = 20): MoviePage!
   movie(id: ID!): MovieDetail
   recommendedMovies(userId: String!, limit: Int = 12): [MovieSummary!]!
+  userReviews(userId: String!, page: Int = 1, limit: Int = 15): UserReviewPage!
   auditSummary: AuditSummary!
   auditDetails(category: String, page: Int = 1, limit: Int = 25): AuditDetailPage!
-  translateMovie(movieId: ID!, targetLang: String = "es"): TranslatedMovie!
+  translateMovie(movieId: ID!, targetLang: String = "es", reviewsPage: Int = 1, reviewsLimit: Int = 10): TranslatedMovie!
 }
 
 type Mutation {
@@ -325,7 +357,7 @@ type Mutation {
     rating: Int!
     comment: String!
   ): SubmitAck!
-  askCinephile(message: String!, userId: String): CinephileReply!
+  askCinephile(message: String!, userId: String, history: [ChatTurnInput!]): CinephileReply!
 }
 ```
 

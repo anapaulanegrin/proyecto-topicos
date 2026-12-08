@@ -117,7 +117,7 @@ export default function MovieCard({
           {ratedInfo ? (
             <span
               title={ratedInfo.description}
-              className="truncate rounded border border-[#262C3A] bg-[#151922] px-1.5 py-0.2 font-mono text-[10px] font-medium text-[#CBD5E1]"
+              className="truncate rounded border border-[#262C3A] bg-[#151922] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#CBD5E1]"
             >
               {ratedInfo.label}
             </span>

@@ -123,12 +123,16 @@ export const typeDefs = `#graphql
     runtimesFixed: Int!
     genresNormalized: Int!
     imdbRatingsFixed: Int!
+    imdbVotesNormalized: Int!
     titlesTrimmed: Int!
     spamReviewsPurged: Int!
     datesNormalized: Int!
     orphanReviewsRemoved: Int!
     duplicateVotesResolved: Int!
+    ratingsCastFromString: Int!
+    usersAnonymized: Int!
     ratingsImputedByLlm: Int!
+    ratingsUnresolved: Int!
   }
 
   type AuditSummary {

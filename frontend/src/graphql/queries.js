@@ -22,7 +22,6 @@ export const GET_SYSTEM_STATUS = gql`
   query GetSystemStatus {
     systemStatus {
       status
-      curationCompleted
     }
   }
 `;
@@ -170,12 +169,16 @@ export const GET_AUDIT_SUMMARY = gql`
         runtimesFixed
         genresNormalized
         imdbRatingsFixed
+        imdbVotesNormalized
         titlesTrimmed
         spamReviewsPurged
         datesNormalized
         orphanReviewsRemoved
         duplicateVotesResolved
+        ratingsCastFromString
+        usersAnonymized
         ratingsImputedByLlm
+        ratingsUnresolved
       }
     }
   }

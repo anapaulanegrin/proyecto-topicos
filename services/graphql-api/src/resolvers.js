@@ -19,12 +19,16 @@ const EMPTY_AUDIT_METRICS = {
   runtimesFixed: 0,
   genresNormalized: 0,
   imdbRatingsFixed: 0,
+  imdbVotesNormalized: 0,
   titlesTrimmed: 0,
   spamReviewsPurged: 0,
   datesNormalized: 0,
   orphanReviewsRemoved: 0,
   duplicateVotesResolved: 0,
+  ratingsCastFromString: 0,
+  usersAnonymized: 0,
   ratingsImputedByLlm: 0,
+  ratingsUnresolved: 0,
 };
 
 // Caché corta en memoria para evitar agregaciones repetidas sobre 61k reviews en el selector de usuarios y géneros
@@ -340,6 +344,8 @@ export const resolvers = {
         };
       }
 
+      const extra = doc.extra || {};
+
       return {
         moviesInitial: Number(doc.moviesInitial) || 0,
         moviesFinal: Number(doc.moviesFinal) || 0,
@@ -348,6 +354,13 @@ export const resolvers = {
         metrics: {
           ...EMPTY_AUDIT_METRICS,
           ...(doc.metrics || {}),
+          imdbVotesNormalized:
+            Number(extra.imdbVotesNormalized ?? doc.metrics?.imdbVotesNormalized) || 0,
+          ratingsCastFromString:
+            Number(extra.ratingsCastFromString ?? doc.metrics?.ratingsCastFromString) || 0,
+          usersAnonymized: Number(extra.usersAnonymized ?? doc.metrics?.usersAnonymized) || 0,
+          ratingsUnresolved:
+            Number(extra.ratingsUnresolved ?? doc.metrics?.ratingsUnresolved) || 0,
         },
         completedAt: doc.completedAt
           ? doc.completedAt instanceof Date

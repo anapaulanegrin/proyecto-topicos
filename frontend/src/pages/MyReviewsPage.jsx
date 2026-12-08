@@ -4,23 +4,13 @@ import { useQuery } from '@apollo/client';
 import { ArrowLeft, ArrowRight, Loader2, MessageSquare, Sparkles } from 'lucide-react';
 import { GET_USER_REVIEWS } from '../graphql/queries.js';
 import { getUserInitials, useUser } from '../context/UserContext.jsx';
+import { formatReviewDate } from '../utils/formatDate.js';
 import ColdStartBanner from '../components/ColdStartBanner.jsx';
 import MoviePoster from '../components/MoviePoster.jsx';
 import StarRating from '../components/StarRating.jsx';
 import Pagination from '../components/Pagination.jsx';
 
 const REVIEWS_PER_PAGE = 15;
-
-function formatReviewDate(dateStr) {
-  if (!dateStr) return '';
-  const parsed = new Date(dateStr);
-  if (Number.isNaN(parsed.getTime())) return dateStr;
-  return new Intl.DateTimeFormat('es-AR', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  }).format(parsed);
-}
 
 export default function MyReviewsPage() {
   const { activeUser } = useUser();

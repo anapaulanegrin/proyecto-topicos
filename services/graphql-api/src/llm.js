@@ -226,37 +226,7 @@ async function planCatalogSearch(model, message, historyContext) {
   };
 }
 
-export async function askCinephileWithLlm(message, userId, history = []) {
-  const trimmed = String(message || '').trim();
-  if (!trimmed) {
-    throw new GraphQLError('El mensaje no puede estar vacío.', {
-      extensions: { code: 'BAD_USER_INPUT' },
-    });
-  }
-
-  const model = getGeminiModel();
-  const { status } = await getSystemStatus();
-  const isReady = status === 'READY';
-  const moviesCol = getCollection(isReady ? 'movies_clean' : 'movies');
-  const reviewsCol = getCollection(isReady ? 'reviews_clean' : 'reviews');
-
-  const safeHistory = Array.isArray(history)
-    ? history
-      .filter((h) => h && (h.role === 'user' || h.role === 'assistant') && typeof h.content === 'string')
-      .slice(-6)
-      .map((h) => ({ role: h.role, content: h.content.trim().slice(0, 600) }))
-    : [];
-
-  const historyContext =
-    safeHistory.length > 0
-      ? `Conversación previa:\n${safeHistory
-        .map((h) => `${h.role === 'user' ? 'Usuario' : 'Asistente'}: ${h.content}`)
-        .join('\n')}`
-      : '';
-
-  // Paso 1: Gemini interpreta la intención en lenguaje natural y arma el plan de búsqueda en inglés.
-  const plan = await planCatalogSearch(model, trimmed, historyContext);
-
+async function retrieveCatalogCandidates(moviesCol, plan, isReady) {
   // En Cold Start, imdb.votes puede ser string en registros corruptos.
   const numericVotesFilter = isReady ? {} : { 'imdb.votes': { $type: 'number' } };
 
@@ -325,7 +295,7 @@ export async function askCinephileWithLlm(message, userId, history = []) {
     appendUnique(directDocs);
   }
 
-  // Paso 2b: Filtro estructurado por géneros, clasificación (rated) y rango de años.
+  // Paso 2c: Filtro estructurado por géneros, clasificación (rated) y rango de años.
   const structuredClauses = [];
   if (!isReady) structuredClauses.push(numericVotesFilter);
   if (effectiveGenres.length > 0) structuredClauses.push(buildGenreFilter(effectiveGenres));
@@ -375,7 +345,7 @@ export async function askCinephileWithLlm(message, userId, history = []) {
     }
   }
 
-  // Paso 2c: Búsqueda por palabras clave traducidas sobre título y trama.
+  // Paso 2d: Búsqueda por palabras clave traducidas sobre título y trama.
   if (plan.plotKeywordsEn.length > 0 && candidateDocs.length < 16) {
     const allPlotDocs = await moviesCol
       .find({
@@ -432,7 +402,7 @@ export async function askCinephileWithLlm(message, userId, history = []) {
     candidateDocs.push(...filtered);
   }
 
-  // Paso 2d: Incorpora la primera entrega cronológica cuando aparecen secuelas de una saga.
+  // Paso 2e: Incorpora la primera entrega cronológica cuando aparecen secuelas de una saga.
   const sagaPrefixes = new Set();
   for (const doc of candidateDocs.slice(0, 12)) {
     const prefix = extractSagaPrefix(doc.title);
@@ -479,37 +449,77 @@ export async function askCinephileWithLlm(message, userId, history = []) {
     appendUnique(popularDocs);
   }
 
-  let userContext = '';
-  if (userId) {
-    const recentReviews = await reviewsCol
-      .find({ user_id: userId }, { projection: { user_email: 0 } })
-      .sort({ date: -1 })
-      .limit(5)
-      .toArray();
+  return candidateDocs;
+}
 
-    if (recentReviews.length > 0) {
-      const reviewedIds = recentReviews.map((r) => r.movie_id).filter(Boolean);
-      const reviewedMovies = reviewedIds.length
-        ? await moviesCol
-          .find({ _id: { $in: reviewedIds } }, { projection: { title: 1, genres: 1 } })
-          .toArray()
-        : [];
-      const movieMetaMap = new Map(
-        reviewedMovies.map((m) => [String(m._id), { title: m.title, genres: m.genres }])
-      );
+async function buildUserHistoryContext(moviesCol, reviewsCol, userId) {
+  if (!userId) return '';
 
-      userContext = `Historial reciente del usuario ${userId} (solo referencia secundaria para desempatar, nunca reemplaza su pedido): ${JSON.stringify(
-        recentReviews.map((r) => {
-          const meta = movieMetaMap.get(String(r.movie_id));
-          return {
-            title: meta?.title || String(r.movie_id),
-            genres: meta?.genres || [],
-            rating: r.rating,
-          };
-        })
-      )}`;
-    }
+  const recentReviews = await reviewsCol
+    .find({ user_id: userId }, { projection: { user_email: 0 } })
+    .sort({ date: -1 })
+    .limit(5)
+    .toArray();
+
+  if (recentReviews.length === 0) return '';
+
+  const reviewedIds = recentReviews.map((r) => r.movie_id).filter(Boolean);
+  const reviewedMovies = reviewedIds.length
+    ? await moviesCol
+      .find({ _id: { $in: reviewedIds } }, { projection: { title: 1, genres: 1 } })
+      .toArray()
+    : [];
+  const movieMetaMap = new Map(
+    reviewedMovies.map((m) => [String(m._id), { title: m.title, genres: m.genres }])
+  );
+
+  return `Historial reciente del usuario ${userId} (solo referencia secundaria para desempatar, nunca reemplaza su pedido): ${JSON.stringify(
+    recentReviews.map((r) => {
+      const meta = movieMetaMap.get(String(r.movie_id));
+      return {
+        title: meta?.title || String(r.movie_id),
+        genres: meta?.genres || [],
+        rating: r.rating,
+      };
+    })
+  )}`;
+}
+
+export async function askCinephileWithLlm(message, userId, history = []) {
+  const trimmed = String(message || '').trim();
+  if (!trimmed) {
+    throw new GraphQLError('El mensaje no puede estar vacío.', {
+      extensions: { code: 'BAD_USER_INPUT' },
+    });
   }
+
+  const model = getGeminiModel();
+  const { status } = await getSystemStatus();
+  const isReady = status === 'READY';
+  const moviesCol = getCollection(isReady ? 'movies_clean' : 'movies');
+  const reviewsCol = getCollection(isReady ? 'reviews_clean' : 'reviews');
+
+  const safeHistory = Array.isArray(history)
+    ? history
+      .filter((h) => h && (h.role === 'user' || h.role === 'assistant') && typeof h.content === 'string')
+      .slice(-6)
+      .map((h) => ({ role: h.role, content: h.content.trim().slice(0, 600) }))
+    : [];
+
+  const historyContext =
+    safeHistory.length > 0
+      ? `Conversación previa:\n${safeHistory
+        .map((h) => `${h.role === 'user' ? 'Usuario' : 'Asistente'}: ${h.content}`)
+        .join('\n')}`
+      : '';
+
+  // Paso 1: Gemini interpreta la intención en lenguaje natural y arma el plan de búsqueda en inglés.
+  const plan = await planCatalogSearch(model, trimmed, historyContext);
+
+  const [candidateDocs, userContext] = await Promise.all([
+    retrieveCatalogCandidates(moviesCol, plan, isReady),
+    buildUserHistoryContext(moviesCol, reviewsCol, userId),
+  ]);
 
   const catalogContext = candidateDocs.slice(0, 20).map((doc) => {
     const m = mapMovieDetail(doc);
