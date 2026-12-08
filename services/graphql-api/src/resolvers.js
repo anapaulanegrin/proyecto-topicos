@@ -19,12 +19,16 @@ const EMPTY_AUDIT_METRICS = {
   runtimesFixed: 0,
   genresNormalized: 0,
   imdbRatingsFixed: 0,
+  imdbVotesNormalized: 0,
   titlesTrimmed: 0,
   spamReviewsPurged: 0,
   datesNormalized: 0,
   orphanReviewsRemoved: 0,
   duplicateVotesResolved: 0,
+  ratingsCastFromString: 0,
+  usersAnonymized: 0,
   ratingsImputedByLlm: 0,
+  ratingsUnresolved: 0,
 };
 
 // Caché corta en memoria para evitar agregaciones repetidas sobre 61k reviews en el selector de usuarios y géneros
@@ -132,7 +136,7 @@ export const resolvers = {
       return getCachedGenres(moviesColName);
     },
 
-    async movies(_, { search, genre, page = 1, limit = 20 }) {
+    async movies(_, { search, genre, sortBy = 'POPULARITY', page = 1, limit = 20 }) {
       const { status } = await getSystemStatus();
       const isReady = status === 'READY';
       const moviesCol = getCollection(isReady ? 'movies_clean' : 'movies');
@@ -154,15 +158,73 @@ export const resolvers = {
         }
       }
 
-      const [docs, total] = await Promise.all([
-        moviesCol
-          .find(filter)
-          .sort({ 'imdb.votes': -1, _id: 1 })
-          .skip(skip)
-          .limit(safeLimit)
-          .toArray(),
-        moviesCol.countDocuments(filter),
-      ]);
+      const readySortMap = {
+        POPULARITY: { 'imdb.votes': -1, _id: 1 },
+        RATING: { 'imdb.rating': -1, 'imdb.votes': -1, _id: 1 },
+        YEAR_DESC: { year: -1, 'imdb.votes': -1, _id: 1 },
+        TITLE_ASC: { title: 1, _id: 1 },
+      };
+      const readySort = readySortMap[sortBy] || readySortMap.POPULARITY;
+
+      const coldStartSortMap = {
+        POPULARITY: { _sortVotes: -1, _id: 1 },
+        RATING: { _sortRating: -1, _sortVotes: -1, _id: 1 },
+        YEAR_DESC: { _sortYear: -1, _sortVotes: -1, _id: 1 },
+        TITLE_ASC: { title: 1, _id: 1 },
+      };
+      const coldStartSort = coldStartSortMap[sortBy] || coldStartSortMap.POPULARITY;
+
+      const fetchDocs = isReady
+        ? moviesCol.find(filter).sort(readySort).skip(skip).limit(safeLimit).toArray()
+        : moviesCol
+            .aggregate([
+              { $match: filter },
+              // En Cold Start ordena solo valores numéricos dentro de rango válido.
+              {
+                $addFields: {
+                  _sortVotes: {
+                    $cond: [
+                      { $and: [{ $isNumber: '$imdb.votes' }, { $gte: ['$imdb.votes', 0] }] },
+                      '$imdb.votes',
+                      -1,
+                    ],
+                  },
+                  _sortRating: {
+                    $cond: [
+                      {
+                        $and: [
+                          { $isNumber: '$imdb.rating' },
+                          { $gte: ['$imdb.rating', 0] },
+                          { $lte: ['$imdb.rating', 10] },
+                        ],
+                      },
+                      '$imdb.rating',
+                      -1,
+                    ],
+                  },
+                  _sortYear: {
+                    $cond: [
+                      {
+                        $and: [
+                          { $isNumber: '$year' },
+                          { $gte: ['$year', 1850] },
+                          { $lte: ['$year', 2035] },
+                        ],
+                      },
+                      '$year',
+                      -1,
+                    ],
+                  },
+                },
+              },
+              { $sort: coldStartSort },
+              { $skip: skip },
+              { $limit: safeLimit },
+              { $project: { _sortVotes: 0, _sortRating: 0, _sortYear: 0 } },
+            ])
+            .toArray();
+
+      const [docs, total] = await Promise.all([fetchDocs, moviesCol.countDocuments(filter)]);
 
       return {
         items: docs.map(mapMovieSummary),
@@ -194,6 +256,81 @@ export const resolvers = {
       return resolveMoviesByOrderedIds(ids, 'movies_clean');
     },
 
+    async userReviews(_, { userId, page = 1, limit = 15 }) {
+      const cleanUserId = String(userId || '').trim();
+      const safePage = Math.max(1, Math.trunc(Number(page) || 1));
+      const safeLimit = Math.max(1, Math.min(Math.trunc(Number(limit) || 15), 50));
+      if (!cleanUserId) {
+        return { items: [], total: 0, page: safePage, limit: safeLimit, totalPages: 1 };
+      }
+
+      const { status } = await getSystemStatus();
+      const isReady = status === 'READY';
+      const reviewsCol = getCollection(isReady ? 'reviews_clean' : 'reviews');
+      const moviesCol = getCollection(isReady ? 'movies_clean' : 'movies');
+      const skip = (safePage - 1) * safeLimit;
+
+      const filter = isReady
+        ? { user_id: cleanUserId }
+        : {
+            user_id: cleanUserId,
+            rating: { $in: [1, 2, 3, 4, 5, '1', '2', '3', '4', '5'] },
+          };
+
+      const [docs, total] = await Promise.all([
+        reviewsCol
+          .find(filter, { projection: { user_email: 0 } })
+          .sort({ date: -1, _id: -1 })
+          .skip(skip)
+          .limit(safeLimit)
+          .toArray(),
+        reviewsCol.countDocuments(filter),
+      ]);
+
+      const movieObjectIds = Array.from(
+        new Set(docs.map((d) => String(d.movie_id)).filter(Boolean))
+      )
+        .map(toObjectId)
+        .filter(Boolean);
+
+      const movieDocs =
+        movieObjectIds.length > 0
+          ? await moviesCol
+              .find(
+                { _id: { $in: movieObjectIds } },
+                { projection: { title: 1, year: 1, poster: 1, imdb: 1 } }
+              )
+              .toArray()
+          : [];
+      const movieMap = new Map(movieDocs.map((m) => [String(m._id), mapMovieSummary(m)]));
+
+      const items = docs.map((doc) => {
+        const rev = mapReview(doc);
+        const movieIdStr = String(doc.movie_id);
+        const movie = movieMap.get(movieIdStr);
+        return {
+          id: rev.id,
+          movieId: movieIdStr,
+          movieTitle: movie?.title || 'Película sin título',
+          movieYear: movie?.year ?? null,
+          moviePoster: movie?.poster ?? null,
+          movieImdbId: movie?.imdb?.id ?? null,
+          rating: rev.rating,
+          comment: rev.comment,
+          date: rev.date,
+          source: rev.source,
+        };
+      });
+
+      return {
+        items,
+        total,
+        page: safePage,
+        limit: safeLimit,
+        totalPages: Math.max(1, Math.ceil(total / safeLimit)),
+      };
+    },
+
     async auditSummary() {
       const doc = await getCollection('audit_logs').findOne({ _id: 'summary' });
       if (!doc) {
@@ -207,6 +344,8 @@ export const resolvers = {
         };
       }
 
+      const extra = doc.extra || {};
+
       return {
         moviesInitial: Number(doc.moviesInitial) || 0,
         moviesFinal: Number(doc.moviesFinal) || 0,
@@ -215,6 +354,13 @@ export const resolvers = {
         metrics: {
           ...EMPTY_AUDIT_METRICS,
           ...(doc.metrics || {}),
+          imdbVotesNormalized:
+            Number(extra.imdbVotesNormalized ?? doc.metrics?.imdbVotesNormalized) || 0,
+          ratingsCastFromString:
+            Number(extra.ratingsCastFromString ?? doc.metrics?.ratingsCastFromString) || 0,
+          usersAnonymized: Number(extra.usersAnonymized ?? doc.metrics?.usersAnonymized) || 0,
+          ratingsUnresolved:
+            Number(extra.ratingsUnresolved ?? doc.metrics?.ratingsUnresolved) || 0,
         },
         completedAt: doc.completedAt
           ? doc.completedAt instanceof Date
@@ -257,8 +403,8 @@ export const resolvers = {
       };
     },
 
-    async translateMovie(_, { movieId, targetLang = 'es' }) {
-      return translateMovieWithLlm(movieId, targetLang);
+    async translateMovie(_, { movieId, targetLang = 'es', reviewsPage = 1, reviewsLimit = 10 }) {
+      return translateMovieWithLlm(movieId, targetLang, reviewsPage, reviewsLimit);
     },
   },
 
@@ -320,8 +466,8 @@ export const resolvers = {
       };
     },
 
-    async askCinephile(_, { message, userId }) {
-      return askCinephileWithLlm(message, userId);
+    async askCinephile(_, { message, userId, history }) {
+      return askCinephileWithLlm(message, userId, history);
     },
   },
 

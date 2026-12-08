@@ -6,6 +6,13 @@ export const typeDefs = `#graphql
     READY
   }
 
+  enum MovieSortBy {
+    POPULARITY
+    RATING
+    YEAR_DESC
+    TITLE_ASC
+  }
+
   type SystemStatus {
     status: SystemLifecycleStatus!
     curationCompleted: Boolean!
@@ -17,6 +24,7 @@ export const typeDefs = `#graphql
   }
 
   type ImdbInfo {
+    id: Int
     rating: Float
     votes: Int
   }
@@ -65,6 +73,27 @@ export const typeDefs = `#graphql
     totalPages: Int!
   }
 
+  type UserReviewItem {
+    id: ID!
+    movieId: ID!
+    movieTitle: String!
+    movieYear: Int
+    moviePoster: String
+    movieImdbId: Int
+    rating: Int!
+    comment: String!
+    date: String!
+    source: String!
+  }
+
+  type UserReviewPage {
+    items: [UserReviewItem!]!
+    total: Int!
+    page: Int!
+    limit: Int!
+    totalPages: Int!
+  }
+
   type MovieDetail {
     id: ID!
     title: String!
@@ -94,12 +123,16 @@ export const typeDefs = `#graphql
     runtimesFixed: Int!
     genresNormalized: Int!
     imdbRatingsFixed: Int!
+    imdbVotesNormalized: Int!
     titlesTrimmed: Int!
     spamReviewsPurged: Int!
     datesNormalized: Int!
     orphanReviewsRemoved: Int!
     duplicateVotesResolved: Int!
+    ratingsCastFromString: Int!
+    usersAnonymized: Int!
     ratingsImputedByLlm: Int!
+    ratingsUnresolved: Int!
   }
 
   type AuditSummary {
@@ -149,6 +182,11 @@ export const typeDefs = `#graphql
     message: String!
   }
 
+  input ChatTurnInput {
+    role: String!
+    content: String!
+  }
+
   type CinephileReply {
     answer: String!
     suggestedMovies: [MovieSummary!]!
@@ -158,12 +196,24 @@ export const typeDefs = `#graphql
     systemStatus: SystemStatus!
     users(search: String, limit: Int = 50): [UserProfile!]!
     genres: [String!]!
-    movies(search: String, genre: String, page: Int = 1, limit: Int = 20): MoviePage!
+    movies(
+      search: String
+      genre: String
+      sortBy: MovieSortBy = POPULARITY
+      page: Int = 1
+      limit: Int = 20
+    ): MoviePage!
     movie(id: ID!): MovieDetail
     recommendedMovies(userId: String!, limit: Int = 12): [MovieSummary!]!
+    userReviews(userId: String!, page: Int = 1, limit: Int = 15): UserReviewPage!
     auditSummary: AuditSummary!
     auditDetails(category: String, page: Int = 1, limit: Int = 25): AuditDetailPage!
-    translateMovie(movieId: ID!, targetLang: String = "es"): TranslatedMovie!
+    translateMovie(
+      movieId: ID!
+      targetLang: String = "es"
+      reviewsPage: Int = 1
+      reviewsLimit: Int = 10
+    ): TranslatedMovie!
   }
 
   type Mutation {
@@ -174,6 +224,10 @@ export const typeDefs = `#graphql
       rating: Int!
       comment: String!
     ): SubmitAck!
-    askCinephile(message: String!, userId: String): CinephileReply!
+    askCinephile(
+      message: String!
+      userId: String
+      history: [ChatTurnInput!]
+    ): CinephileReply!
   }
 `;

@@ -1,6 +1,6 @@
 # Pautas de Diseño Visual — DCIC-Flix26
 
-Guía visual y mapa de pantallas de referencia para implementar el frontend en **React + Tailwind CSS** durante la subfase `05a-frontend-ui`.
+Guía visual y mapa de pantallas de referencia para implementar el frontend en **React + Tailwind CSS + Apollo Client** durante la fase `05-frontend`.
 
 ---
 
@@ -39,7 +39,7 @@ La implementación del frontend debe respetar fielmente la distribución, jerarq
 ## 3. Reglas de Componentes y Comportamiento UI
 
 * **Pósters de películas:** Mantener proporción `aspect-[2/3]` con bordes redondeados (`rounded-lg`). Incluir siempre manejo `onError` / fallback visual oscuro con el título de la película cuando `poster` sea `null` o falle la URL externa.
-* **Privacidad de usuarios:** En las tarjetas de reseñas (`ficha-pelicula-3.png`), mostrar `user_name` y `user_id`, nunca `user_email`.
+* **Privacidad de usuarios:** En las tarjetas de reseñas (`ficha-pelicula-3.png`), mostrar `userName` y `userId`, nunca `user_email`.
 * **Arranque en frío (`cold-start.png`):** Cuando `systemStatus.status !== "READY"`, mantener navegable el catálogo, las fichas y las reseñas existentes, pero bloquear visualmente los carruseles de recomendación y deshabilitar el botón de publicar voto/reseña.
 * **Feedback asincrónico:** Al enviar un voto + comentario, mostrar confirmación inmediata en pantalla indicando que la valoración fue enviada a procesar.
 
@@ -51,5 +51,5 @@ La vista `/audit` debe implementarse siguiendo **exactamente la misma línea vis
 
 1. **Acceso oculto:** No agregar ningún enlace ni botón hacia `/audit` en el navbar ni en el footer; solo debe abrirse al navegar manualmente a la URL `/audit`.
 2. **Encabezado:** Título *"Auditoría de Curación de Datos"*, badge con el estado del sistema (`READY`) y un botón *"Volver al catálogo"*.
-3. **Bloque superior — Métricas Macro:** Fila de tarjetas KPI con los contadores consolidados de `auditReport.summary` (películas deduplicadas, películas normalizadas, comentarios spam purgados, reseñas huérfanas eliminadas, colisiones de votos resueltas y ratings inferidos por Gemini LLM).
-4. **Bloque inferior — Inspección de Detalle:** Filtro por categoría y tabla paginada con los registros de `auditReport.items`, mostrando columnas para Entidad, ID, Categoría, **Antes**, **Después** y **Justificación / Regla aplicada** (en fuente monoespaciada para los valores antes/después).
+3. **Bloque superior — Métricas Macro:** Fila de tarjetas KPI con los contadores consolidados de `Query.auditSummary` (`moviesInitial`/`moviesFinal`, `reviewsInitial`/`reviewsFinal` y `metrics`: películas deduplicadas, años/duraciones/géneros/ratings IMDb/títulos normalizados, comentarios spam purgados, fechas normalizadas, reseñas huérfanas eliminadas, colisiones de votos resueltas y ratings inferidos por Gemini LLM).
+4. **Bloque inferior — Inspección de Detalle:** Filtro por `category` y tabla paginada con los registros de `Query.auditDetails` (`items`), mostrando columnas para Entidad, ID, Categoría, **Antes**, **Después** y **Justificación / Regla aplicada** (en fuente monoespaciada para los valores antes/después).

@@ -230,6 +230,13 @@ enum SystemLifecycleStatus {
   READY
 }
 
+enum MovieSortBy {
+  POPULARITY
+  RATING
+  YEAR_DESC
+  TITLE_ASC
+}
+
 type SystemStatus {
   status: SystemLifecycleStatus!
   curationCompleted: Boolean!
@@ -241,6 +248,7 @@ type UserProfile {
 }
 
 type ImdbInfo {
+  id: Int
   rating: Float
   votes: Int
 }
@@ -296,6 +304,24 @@ type MovieDetail {
   similarMovies(limit: Int = 10): [MovieSummary!]!
 }
 
+type AuditMetrics {
+  moviesDeduplicated: Int!
+  yearsNormalized: Int!
+  runtimesFixed: Int!
+  genresNormalized: Int!
+  imdbRatingsFixed: Int!
+  imdbVotesNormalized: Int!
+  titlesTrimmed: Int!
+  spamReviewsPurged: Int!
+  datesNormalized: Int!
+  orphanReviewsRemoved: Int!
+  duplicateVotesResolved: Int!
+  ratingsCastFromString: Int!
+  usersAnonymized: Int!
+  ratingsImputedByLlm: Int!
+  ratingsUnresolved: Int!
+}
+
 type AuditSummary {
   moviesInitial: Int!
   moviesFinal: Int!
@@ -305,15 +331,22 @@ type AuditSummary {
   completedAt: String
 }
 
+input ChatTurnInput {
+  role: String!
+  content: String!
+}
+
 type Query {
   systemStatus: SystemStatus!
   users(search: String, limit: Int = 50): [UserProfile!]!
-  movies(search: String, genre: String, page: Int = 1, limit: Int = 20): MoviePage!
+  genres: [String!]!
+  movies(search: String, genre: String, sortBy: MovieSortBy = POPULARITY, page: Int = 1, limit: Int = 20): MoviePage!
   movie(id: ID!): MovieDetail
   recommendedMovies(userId: String!, limit: Int = 12): [MovieSummary!]!
+  userReviews(userId: String!, page: Int = 1, limit: Int = 15): UserReviewPage!
   auditSummary: AuditSummary!
   auditDetails(category: String, page: Int = 1, limit: Int = 25): AuditDetailPage!
-  translateMovie(movieId: ID!, targetLang: String = "es"): TranslatedMovie!
+  translateMovie(movieId: ID!, targetLang: String = "es", reviewsPage: Int = 1, reviewsLimit: Int = 10): TranslatedMovie!
 }
 
 type Mutation {
@@ -324,16 +357,16 @@ type Mutation {
     rating: Int!
     comment: String!
   ): SubmitAck!
-  askCinephile(message: String!, userId: String): CinephileReply!
+  askCinephile(message: String!, userId: String, history: [ChatTurnInput!]): CinephileReply!
 }
 ```
 
 ### Referencia Visual (`docs/design/`) y Flujo de Implementación Frontend
-* **Fuente visual:** Antes de maquetar `frontend/`, se deben revisar las pantallas exportadas desde Figma en `docs/design/` (Home/Catálogo, Estado *Cold Start*, Detalle de Película + Reseñas, Chat Cinéfilo y Vista `/audit`) junto con `docs/design/pautas-de-diseno.md` (paleta de colores y tipografía).
-* **Subfase `05a-frontend-ui`:** Implementar la interfaz responsiva en React + Tailwind CSS replicando fielmente los mockups de `docs/design/` con datos mockeados cuyos campos coincidan exactamente con los tipos `UserProfile`, `MovieSummary`, `MovieDetail`, `Review` y `AuditSummary` del schema GraphQL.
-* **Subfase `05b-frontend-graphql`:**
-  * Conectar Apollo Client a `VITE_GRAPHQL_URL` (`http://localhost:4000/graphql`).
-  * Implementar selector de identidad de usuario (`usr_0001` a `usr_2000` mostrando `userId` y `userName` obtenidos mediante `Query.users`).
-  * Implementar polling cada 2.5s a `systemStatus`: mientras no sea `READY`, permitir explorar catálogo, ver carátulas, sinopsis y reseñas previas, pero mostrar banner de aviso y deshabilitar recomendaciones y el formulario de voto/reseña.
-  * Implementar la ruta oculta `/audit` (sin enlaces en navbar ni footer) mostrando métricas macro y detalle antes/después con justificaciones de Gemini.
-  * Conectar traducción dinámica al español (preservando títulos originales) y chat cinéfilo interactivo respaldado por el catálogo limpio vía `graphql-api`.
+* **Fuente visual:** Antes de maquetar `frontend/`, se deben revisar las pantallas exportadas desde Figma en `docs/design/` (Home/Catálogo, Estado *Cold Start*, Detalle de Película + Reseñas y Chat Cinéfilo) junto con `docs/design/pautas-de-diseno.md` (paleta de colores, tipografía y lineamientos de `/audit`).
+* **Fase `05-frontend` (UI + integración GraphQL directa):**
+  * Implementar la interfaz responsiva en React + Tailwind CSS replicando fielmente los mockups de `docs/design/`, conectada directamente a `graphql-api` mediante Apollo Client (`VITE_GRAPHQL_URL`, por defecto `http://localhost:4000/graphql`).
+  * Implementar exploración del catálogo (`Query.movies`, `Query.genres`), ficha de detalle (`Query.movie`), selector de identidad de usuario (`usr_0001` a `usr_2000` mostrando `userId` y `userName` obtenidos mediante `Query.users`) y carruseles de recomendaciones (`Query.recommendedMovies`, `MovieDetail.similarMovies`).
+  * Implementar polling cada 2.5s a `Query.systemStatus`: mientras no sea `READY`, permitir explorar catálogo, ver carátulas, sinopsis y reseñas previas, pero mostrar banner de aviso y deshabilitar recomendaciones y el formulario de voto/reseña (`Mutation.submitReview`).
+  * Implementar la ruta oculta `/audit` (sin enlaces en navbar ni footer) consumiendo `Query.auditSummary` y `Query.auditDetails`, mostrando métricas macro y detalle antes/después con justificaciones de Gemini.
+  * Conectar traducción dinámica al español (`Query.translateMovie`, preservando títulos originales) y chat cinéfilo interactivo (`Mutation.askCinephile`) respaldado por el catálogo limpio vía `graphql-api`.
+  * Configurar `frontend/Dockerfile` y el servicio `frontend` en `docker-compose.yml` aislado únicamente en `public_net`.
