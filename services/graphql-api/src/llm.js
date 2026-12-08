@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { config } from './config.js';
 import { getCollection, getSystemStatus, toObjectId } from './db.js';
 import { escapeRegex, mapMovieDetail, mapMovieSummary, mapReview } from './mappers.js';
+import { getSimilarMovieIds } from './recommenderClient.js';
 
 function getGeminiModel() {
   if (!config.geminiApiKey) {
@@ -134,12 +135,13 @@ const VALID_RATED = ['G', 'PG', 'PG-13', 'R', 'NC-17', 'TV-G', 'TV-PG', 'TV-14',
 const searchPlanSchema = z.object({
   isOpenEnded: z.boolean(),
   strictThemeMatch: z.boolean(),
-  genres: z.array(z.string()).max(4),
-  rated: z.array(z.string()).max(4),
+  genres: z.array(z.string()),
+  rated: z.array(z.string()),
   yearMin: z.number().int().nullable(),
   yearMax: z.number().int().nullable(),
-  titleOrPersonTerms: z.array(z.string()).max(5),
-  plotKeywordsEn: z.array(z.string()).max(6),
+  titleOrPersonTerms: z.array(z.string()),
+  excludeTitles: z.array(z.string()),
+  plotKeywordsEn: z.array(z.string()),
 });
 
 const cinephileSchema = z.object({
@@ -179,11 +181,12 @@ async function planCatalogSearch(model, message, historyContext) {
       `- genres: elige solo valores exactos de [${VALID_GENRES.join(', ')}]. Para consultas infantiles/niños/ninios/chicos/familiares usa ["Family", "Animation"].`,
       `- rated: elige solo valores exactos de [${VALID_RATED.join(', ')}]. Si pide ATP, todo público o infantiles/niños incluye ["G", "PG"]. Si no menciona edad ni público infantil, déjalo vacío [].`,
       '- yearMin / yearMax: completa solo si menciona un año o década (ej. años 90 -> 1990 y 1999); si no, null.',
-      '- titleOrPersonTerms: títulos de películas, directores o actores concretos mencionados en la consulta o confirmados desde la conversación previa.',
-      '- plotKeywordsEn: palabras clave simples en inglés (raíz corta, sin artículos) para buscar en plot/fullplot (ej. "wizard", "school", "twist", "space"). Déjalo vacío [] si solo pidió un género o audiencia general (como "infantiles", "ATP", "comedia").',
-      '- strictThemeMatch: true solo si pidió una trama/tema muy concreto (ej. "magos en un colegio", "pingüinos astronautas en Marte"); false si pidió un género, época o audiencia general (ej. "películas infantiles", "ATP", "acción de los 90").',
+      '- titleOrPersonTerms: directores, actores o títulos concretos sobre los que el usuario pregunta directamente (ej. "¿Qué tienen en común Inception e Interstellar?" o "películas de Nolan"). NO pongas aquí películas que el usuario dijo que ya vio o le gustaron solo como referencia para pedir similares.',
+      '- excludeTitles: títulos o nombres de sagas que el usuario dice que ya vio o le gustaron para pedir algo parecido (ej. "me gustó Harry Potter" -> excludeTitles: ["Harry Potter"], genres: ["Fantasy", "Adventure"], strictThemeMatch: false). Si pregunta para comparar películas, déjalo vacío [].',
+      '- plotKeywordsEn: palabras clave simples en inglés (raíz corta, sin artículos) para buscar en plot/fullplot (ej. "wizard", "school", "twist", "space"). Déjalo vacío [] si solo pidió un género, audiencia general o similares a un título.',
+      '- strictThemeMatch: true solo si pidió una trama/tema muy concreto (ej. "magos en un colegio", "pingüinos astronautas en Marte"); false si pidió un género, época, audiencia general o similares a una película que le gustó.',
       '- isOpenEnded: true solo si el usuario no indicó ningún criterio concreto (ej. "recomendame algo bueno", "sorprendeme").',
-      '- Si el usuario responde afirmativamente ("sí", "dale", "mostrame") a una propuesta previa del asistente, extrae los géneros o temas de esa propuesta previa.',
+      '- Si el usuario responde afirmativamente ("sí", "dale", "mostrame") a una propuesta previa del asistente, establece strictThemeMatch: false, extrae los géneros de esa propuesta previa y deja plotKeywordsEn vacío [] salvo que haya nombrado un tema puntual.',
       '',
       historyContext,
       `Consulta actual del usuario: "${message}"`,
@@ -198,8 +201,8 @@ async function planCatalogSearch(model, message, historyContext) {
   return {
     isOpenEnded: Boolean(object.isOpenEnded),
     strictThemeMatch: Boolean(object.strictThemeMatch),
-    genres: (object.genres || []).filter((g) => validGenreSet.has(g)),
-    rated: (object.rated || []).filter((r) => validRatedSet.has(r)),
+    genres: (object.genres || []).filter((g) => validGenreSet.has(g)).slice(0, 4),
+    rated: (object.rated || []).filter((r) => validRatedSet.has(r)).slice(0, 4),
     yearMin:
       typeof object.yearMin === 'number' && object.yearMin >= 1880 && object.yearMin <= 2030
         ? object.yearMin
@@ -210,10 +213,16 @@ async function planCatalogSearch(model, message, historyContext) {
         : null,
     titleOrPersonTerms: (object.titleOrPersonTerms || [])
       .map((t) => t.trim())
-      .filter((t) => t.length >= 2),
+      .filter((t) => t.length >= 2)
+      .slice(0, 5),
+    excludeTitles: (object.excludeTitles || [])
+      .map((t) => t.trim())
+      .filter((t) => t.length >= 2)
+      .slice(0, 5),
     plotKeywordsEn: (object.plotKeywordsEn || [])
       .map((k) => k.trim())
-      .filter((k) => k.length >= 2),
+      .filter((k) => k.length >= 2)
+      .slice(0, 6),
   };
 }
 
@@ -273,7 +282,36 @@ export async function askCinephileWithLlm(message, userId, history = []) {
     return { $or: [{ title: rx }, { plot: rx }, { fullplot: rx }] };
   };
 
-  // Paso 2a: Búsqueda directa por títulos, directores o reparto mencionados.
+  // Paso 2a: Si pidió similares a títulos que ya vio, consulta al motor de similitud y hereda sus géneros.
+  const effectiveGenres = [...plan.genres];
+  let effectiveStrict = plan.strictThemeMatch;
+  if (plan.excludeTitles.length > 0) {
+    effectiveStrict = false;
+    for (const refTitle of plan.excludeTitles.slice(0, 2)) {
+      const refDoc = await moviesCol.findOne(
+        { title: { $regex: escapeRegex(refTitle), $options: 'i' } },
+        { sort: { 'imdb.votes': -1 }, projection: { _id: 1, genres: 1 } }
+      );
+      if (refDoc?._id) {
+        const refSummary = mapMovieSummary(refDoc);
+        for (const g of refSummary.genres) {
+          if (!effectiveGenres.includes(g)) effectiveGenres.push(g);
+        }
+        if (isReady) {
+          const similarIds = await getSimilarMovieIds(String(refDoc._id), 15);
+          const similarObjectIds = similarIds.map(toObjectId).filter(Boolean);
+          if (similarObjectIds.length > 0) {
+            const simDocs = await moviesCol.find({ _id: { $in: similarObjectIds } }).toArray();
+            const byId = new Map(simDocs.map((d) => [String(d._id), d]));
+            const orderedSims = similarIds.map((id) => byId.get(String(id))).filter(Boolean);
+            appendUnique(orderedSims);
+          }
+        }
+      }
+    }
+  }
+
+  // Paso 2b: Búsqueda directa por títulos, directores o reparto mencionados.
   if (plan.titleOrPersonTerms.length > 0) {
     const personOrTitle = plan.titleOrPersonTerms.map((term) => {
       const rx = new RegExp(escapeRegex(term), 'i');
@@ -290,7 +328,7 @@ export async function askCinephileWithLlm(message, userId, history = []) {
   // Paso 2b: Filtro estructurado por géneros, clasificación (rated) y rango de años.
   const structuredClauses = [];
   if (!isReady) structuredClauses.push(numericVotesFilter);
-  if (plan.genres.length > 0) structuredClauses.push(buildGenreFilter(plan.genres));
+  if (effectiveGenres.length > 0) structuredClauses.push(buildGenreFilter(effectiveGenres));
   if (plan.rated.length > 0) structuredClauses.push({ rated: { $in: plan.rated } });
   if (plan.yearMin !== null || plan.yearMax !== null) {
     const yearCond = {};
@@ -300,7 +338,7 @@ export async function askCinephileWithLlm(message, userId, history = []) {
   }
 
   const hasStructuredFilter =
-    plan.genres.length > 0 ||
+    effectiveGenres.length > 0 ||
     plan.rated.length > 0 ||
     plan.yearMin !== null ||
     plan.yearMax !== null;
@@ -317,7 +355,7 @@ export async function askCinephileWithLlm(message, userId, history = []) {
         .toArray();
       appendUnique(allKwDocs);
 
-      if (candidateDocs.length < 8 && !plan.strictThemeMatch) {
+      if (candidateDocs.length < 8 && !effectiveStrict) {
         const anyKwDocs = await moviesCol
           .find({ $and: [structuredFilter, { $or: plan.plotKeywordsEn.map(buildPlotCondition) }] })
           .sort({ 'imdb.votes': -1 })
@@ -327,7 +365,7 @@ export async function askCinephileWithLlm(message, userId, history = []) {
       }
     }
 
-    if (!plan.strictThemeMatch && candidateDocs.length < 16) {
+    if (!effectiveStrict && candidateDocs.length < 16) {
       const broadDocs = await moviesCol
         .find(structuredFilter)
         .sort({ 'imdb.votes': -1 })
@@ -382,6 +420,16 @@ export async function askCinephileWithLlm(message, userId, history = []) {
         .toArray();
       appendUnique(anyPlotDocs);
     }
+  }
+
+  // Excluye películas o sagas que el usuario indicó que ya vio como referencia.
+  if (plan.excludeTitles.length > 0 && candidateDocs.length > 0) {
+    const excludeRegexes = plan.excludeTitles.map((t) => new RegExp(escapeRegex(t), 'i'));
+    const filtered = candidateDocs.filter(
+      (doc) => !excludeRegexes.some((rx) => rx.test(String(doc.title || '')))
+    );
+    candidateDocs.length = 0;
+    candidateDocs.push(...filtered);
   }
 
   // Paso 2d: Incorpora la primera entrega cronológica cuando aparecen secuelas de una saga.
@@ -477,6 +525,11 @@ export async function askCinephileWithLlm(message, userId, history = []) {
     };
   });
 
+  const excludedContext =
+    plan.excludeTitles.length > 0
+      ? `El usuario ya vio ${plan.excludeTitles.join(', ')} y busca películas SIMILARES pero distintas. Recomienda títulos afines de la lista provista y explica brevemente por qué le gustarán si disfrutó ${plan.excludeTitles.join(', ')} (NO digas que faltan en el catálogo).`
+      : '';
+
   // Paso 3: Gemini selecciona películas válidas del contexto y redacta la respuesta en español.
   const { object } = await generateObject({
     model,
@@ -488,9 +541,12 @@ export async function askCinephileWithLlm(message, userId, history = []) {
       '- Si el catálogo de contexto está vacío o ninguna película coincide de verdad con la consulta, dilo con amabilidad, devuelve suggestedMovieIds vacío ([]) sin adjuntar tarjetas forzadas, y pregúntale si le gustaría explorar un género o temática parecida disponible para recomendárselas si dice que sí.',
       '- Si en la conversación previa le ofreciste explorar una alternativa y el usuario responde afirmativamente, ahora sí recomienda películas del catálogo de contexto que correspondan a esa alternativa.',
       '- Si hay varias películas de la misma saga o franquicia, recomienda primero la entrega inicial cronológica (la de menor año), salvo que el usuario pida explícitamente una secuela.',
-      '- Devuelve en suggestedMovieIds únicamente los IDs exactos (campo `id`) de las películas del catálogo de contexto que recomiendes.',
+      '- Nunca recomiendes ni incluyas en suggestedMovieIds una película o saga que el usuario dijo que ya vio o le gustó para pedir similares.',
+      '- Nunca menciones expresiones internas como "catálogo de contexto", "JSON" ni "IDs"; hablá de forma natural sobre nuestro catálogo.',
+      '- Devuelve en suggestedMovieIds únicamente los IDs exactos (campo `id`) de las películas del catálogo que recomiendes.',
       '',
       userContext,
+      excludedContext,
       historyContext,
       `Catálogo disponible (contexto): ${JSON.stringify(catalogContext)}`,
       '',
