@@ -3,6 +3,7 @@ import Navbar from './components/Navbar.jsx';
 import CinephileDrawer from './components/CinephileDrawer.jsx';
 import HomePage from './pages/HomePage.jsx';
 import MovieDetailPage from './pages/MovieDetailPage.jsx';
+import MyReviewsPage from './pages/MyReviewsPage.jsx';
 import AuditPage from './pages/AuditPage.jsx';
 
 export default function App() {
@@ -16,6 +17,7 @@ export default function App() {
       <Routes>
         <Route path="/" element={<HomePage />} />
         <Route path="/movie/:id" element={<MovieDetailPage />} />
+        <Route path="/my-reviews" element={<MyReviewsPage />} />
         <Route path="/audit" element={<AuditPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

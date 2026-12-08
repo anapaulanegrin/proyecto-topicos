@@ -222,6 +222,81 @@ export const resolvers = {
       return resolveMoviesByOrderedIds(ids, 'movies_clean');
     },
 
+    async userReviews(_, { userId, page = 1, limit = 15 }) {
+      const cleanUserId = String(userId || '').trim();
+      const safePage = Math.max(1, Math.trunc(Number(page) || 1));
+      const safeLimit = Math.max(1, Math.min(Math.trunc(Number(limit) || 15), 50));
+      if (!cleanUserId) {
+        return { items: [], total: 0, page: safePage, limit: safeLimit, totalPages: 1 };
+      }
+
+      const { status } = await getSystemStatus();
+      const isReady = status === 'READY';
+      const reviewsCol = getCollection(isReady ? 'reviews_clean' : 'reviews');
+      const moviesCol = getCollection(isReady ? 'movies_clean' : 'movies');
+      const skip = (safePage - 1) * safeLimit;
+
+      const filter = isReady
+        ? { user_id: cleanUserId }
+        : {
+            user_id: cleanUserId,
+            rating: { $in: [1, 2, 3, 4, 5, '1', '2', '3', '4', '5'] },
+          };
+
+      const [docs, total] = await Promise.all([
+        reviewsCol
+          .find(filter, { projection: { user_email: 0 } })
+          .sort({ date: -1, _id: -1 })
+          .skip(skip)
+          .limit(safeLimit)
+          .toArray(),
+        reviewsCol.countDocuments(filter),
+      ]);
+
+      const movieObjectIds = Array.from(
+        new Set(docs.map((d) => String(d.movie_id)).filter(Boolean))
+      )
+        .map(toObjectId)
+        .filter(Boolean);
+
+      const movieDocs =
+        movieObjectIds.length > 0
+          ? await moviesCol
+              .find(
+                { _id: { $in: movieObjectIds } },
+                { projection: { title: 1, year: 1, poster: 1, imdb: 1 } }
+              )
+              .toArray()
+          : [];
+      const movieMap = new Map(movieDocs.map((m) => [String(m._id), mapMovieSummary(m)]));
+
+      const items = docs.map((doc) => {
+        const rev = mapReview(doc);
+        const movieIdStr = String(doc.movie_id);
+        const movie = movieMap.get(movieIdStr);
+        return {
+          id: rev.id,
+          movieId: movieIdStr,
+          movieTitle: movie?.title || 'Película sin título',
+          movieYear: movie?.year ?? null,
+          moviePoster: movie?.poster ?? null,
+          movieImdbId: movie?.imdb?.id ?? null,
+          rating: rev.rating,
+          comment: rev.comment,
+          date: rev.date,
+          source: rev.source,
+        };
+      });
+
+      return {
+        items,
+        total,
+        page: safePage,
+        limit: safeLimit,
+        totalPages: Math.max(1, Math.ceil(total / safeLimit)),
+      };
+    },
+
     async auditSummary() {
       const doc = await getCollection('audit_logs').findOne({ _id: 'summary' });
       if (!doc) {

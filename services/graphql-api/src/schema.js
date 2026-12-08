@@ -73,6 +73,27 @@ export const typeDefs = `#graphql
     totalPages: Int!
   }
 
+  type UserReviewItem {
+    id: ID!
+    movieId: ID!
+    movieTitle: String!
+    movieYear: Int
+    moviePoster: String
+    movieImdbId: Int
+    rating: Int!
+    comment: String!
+    date: String!
+    source: String!
+  }
+
+  type UserReviewPage {
+    items: [UserReviewItem!]!
+    total: Int!
+    page: Int!
+    limit: Int!
+    totalPages: Int!
+  }
+
   type MovieDetail {
     id: ID!
     title: String!
@@ -180,6 +201,7 @@ export const typeDefs = `#graphql
     ): MoviePage!
     movie(id: ID!): MovieDetail
     recommendedMovies(userId: String!, limit: Int = 12): [MovieSummary!]!
+    userReviews(userId: String!, page: Int = 1, limit: Int = 15): UserReviewPage!
     auditSummary: AuditSummary!
     auditDetails(category: String, page: Int = 1, limit: Int = 25): AuditDetailPage!
     translateMovie(

@@ -133,6 +133,29 @@ export const GET_RECOMMENDED_MOVIES = gql`
   ${MOVIE_SUMMARY_FRAGMENT}
 `;
 
+export const GET_USER_REVIEWS = gql`
+  query GetUserReviews($userId: String!, $page: Int = 1, $limit: Int = 15) {
+    userReviews(userId: $userId, page: $page, limit: $limit) {
+      items {
+        id
+        movieId
+        movieTitle
+        movieYear
+        moviePoster
+        movieImdbId
+        rating
+        comment
+        date
+        source
+      }
+      total
+      page
+      limit
+      totalPages
+    }
+  }
+`;
+
 export const GET_AUDIT_SUMMARY = gql`
   query GetAuditSummary {
     auditSummary {
