@@ -24,6 +24,11 @@ export function parseRuntime(raw) {
     return val > 0 ? val : null;
   }
   if (typeof raw === 'string') {
+    const hoursAndMinutes = raw.match(/^\s*(\d+)\s*h\s*(\d+)\s*m(?:in)?\s*$/i);
+    if (hoursAndMinutes) {
+      const val = Number.parseInt(hoursAndMinutes[1], 10) * 60 + Number.parseInt(hoursAndMinutes[2], 10);
+      return val > 0 ? val : null;
+    }
     const match = raw.match(/(-?\d+)/);
     if (!match) return null;
     const val = Number.parseInt(match[1], 10);
@@ -68,7 +73,11 @@ export function parseSimpleStringArray(raw) {
 
 export function parsePositiveInt(raw) {
   if (raw === null || raw === undefined || raw === '') return null;
-  const num = Number(raw);
+  const normalized =
+    typeof raw === 'string' && /^\s*\d{1,3}(,\d{3})+\s*$/.test(raw)
+      ? raw.replaceAll(',', '')
+      : raw;
+  const num = Number(normalized);
   if (!Number.isFinite(num)) return null;
   const intVal = Math.trunc(num);
   return intVal >= 0 ? intVal : null;

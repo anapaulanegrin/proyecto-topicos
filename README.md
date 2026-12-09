@@ -1,6 +1,106 @@
 # DCIC-Flix26
 
-## Curación sin clave de Gemini
+Proyecto final de **Tópicos Avanzados de Desarrollo Web (2026)** — DCIC, Universidad Nacional del Sur.
+
+Alumnos: Juan Francisco Mitzig, Ana Paula Negrin.
+
+La plataforma implementa un catálogo cinematográfico sobre una arquitectura de microservicios orquestada con Docker Compose (MongoDB, RabbitMQ, API Gateway GraphQL, worker de ingesta asincrónica, agente de curación con MCP y Gemini, motor de recomendaciones en Python/FastAPI y frontend en React + Tailwind + Apollo Client). Todo el desarrollo se organizó de forma incremental y transversal a los distintos componentes usando **OpenSpec** (especificaciones y cambios por fase en `openspec/`).
+
+---
+
+## Cómo ejecutar el proyecto
+
+### Requisitos previos
+1. Tener **Docker Desktop abierto** y corriendo.
+2. **Pegar el archivo `.env` en la raíz del repositorio** (al mismo nivel que `docker-compose.yml`). Se puede tomar `.env.example` como referencia y completar `GEMINI_API_KEY` para habilitar la imputación semántica y las funciones de IA en la interfaz.
+
+### Arranque
+Desde la raíz del repositorio, ejecutar un único comando:
+
+```bash
+docker compose up --build
+```
+
+No hace falta correr migraciones, scripts ni configuraciones manuales: MongoDB importa automáticamente `dataset/`, el agente de curación sanea el catálogo y notifica por RabbitMQ, y el motor de recomendaciones construye sus índices antes de habilitar el sistema.
+
+- **Frontend:** http://localhost:3000
+- **Auditoría oculta:** http://localhost:3000/audit
+- **GraphQL API:** http://localhost:4000/graphql
+- **RabbitMQ Management:** http://localhost:15672 (usuario y clave por defecto: `guest` / `guest`)
+
+### Cold start vs. Warm start
+- **Primer arranque (*cold start*):** MongoDB carga las colecciones crudas (`movies` y `reviews`), `curation-agent` las limpia hacia `movies_clean` y `reviews_clean` (`status: CLEANING`), luego `recommender` precomputa las recomendaciones (`status: INDEXING`) y recién al persistirlas pasa el sistema a `READY`. Mientras tanto, el frontend muestra el progreso en un banner y permite navegar el catálogo, ver sinopsis y leer reseñas previas, pero mantiene bloqueadas las recomendaciones y el envío de nuevos votos.
+- **Arranques siguientes (*warm start*):** con los volúmenes de Docker persistidos (`mongodb_data` y `rabbitmq_data`), `curation-agent` detecta `curationCompleted: true` y finaliza de inmediato sin re-ejecutar reglas ni gastar tokens, y `recommender` carga los artefactos guardados en pocos segundos sin reentrenar. El frontend arranca habilitado desde el primer momento.
+
+---
+
+## Arquitectura y redes en Docker
+
+El stack levanta **7 contenedores** separados en **2 subredes bridge aisladas**: `public_net` e `internal_net`.
+
+```mermaid
+flowchart LR
+  Browser["Navegador"] -->|SPA :3000| Frontend
+  Browser -->|GraphQL :4000| GraphQL
+
+  subgraph public_net["Red public_net"]
+    Frontend["frontend (React + Nginx)"]
+  end
+
+  GraphQL["graphql-api (public_net + internal_net)"]
+
+  subgraph internal_net["Red internal_net"]
+    Mongo[("mongodb")]
+    Rabbit[("rabbitmq")]
+    Worker["ingestion-worker"]
+    Curation["curation-agent (MCP interno)"]
+    Rec["recommender (FastAPI)"]
+
+    Rabbit -->|user.interactions| Worker
+    Worker -->|escribe reseñas| Mongo
+    Curation -->|MCP stdio| Mongo
+    Curation -->|catalog.cleaned| Rabbit
+    Rabbit -->|catalog.cleaned| Rec
+    Rec -->|recs_*| Mongo
+  end
+
+  GraphQL -->|lecturas| Mongo
+  GraphQL -->|user.interactions| Rabbit
+  GraphQL -->|HTTP :8000| Rec
+  GraphQL -->|traducción y chat| Gemini(("Gemini API"))
+  Curation -->|imputación ratings| Gemini
+```
+
+### Justificación del diseño de red y desacoplamiento
+- **Aislamiento del `frontend`:** pertenece únicamente a `public_net`. No comparte red con `mongodb`, `rabbitmq` ni `recommender`, por lo que no puede resolver sus nombres DNS ni conectarse directamente. Toda operación pasa por `graphql-api`.
+- **Gateway único (`graphql-api`):** es el único servicio conectado a ambas redes (`public_net` e `internal_net`). Sirve consultas de lectura desde MongoDB, delega recomendaciones por HTTP a `recommender`, resuelve traducción/chat con Gemini y publica interacciones en RabbitMQ (sin exponer `GEMINI_API_KEY` ni `user_email` al cliente).
+- **Ingesta asincrónica (`rabbitmq` + `ingestion-worker`):** `Mutation.submitReview` nunca escribe en MongoDB; publica un mensaje persistente con confirmación del broker en la cola durable `user.interactions`. `ingestion-worker` consume con `prefetch(10)` y confirma (`ack` manual) recién después de persistir la reseña en `reviews_clean` y recalcular `communityStats` en `movies_clean`.
+- **Servicios internos sin exposición innecesaria:** `mongodb`, `ingestion-worker`, `curation-agent` y `recommender` operan exclusivamente en `internal_net` sin puertos publicados al host. En `rabbitmq` se mantiene cerrado el puerto AMQP `5672` y solo queda disponible `15672` para inspección del panel web. Además, `internal_net` conserva salida a internet para que `curation-agent` pueda consultar la API de Gemini sin tocar `public_net`.
+
+---
+
+## Agente de curación y uso del LLM
+
+El microservicio `services/curation-agent` sanea el catálogo crudo sin modificar destructivamente `movies` ni `reviews`, generando `movies_clean`, `reviews_clean`, `audit_logs` y `audit_details`. Para aislar el acceso a datos, todo contacto con MongoDB pasa por un **servidor MCP propio** (`@modelcontextprotocol/sdk`, transporte stdio como proceso hijo) con validación por Zod; `graphql-api` no interviene en la curación y la clave `GEMINI_API_KEY` tampoco se expone al subproceso MCP.
+
+El pipeline corre en dos etapas:
+
+1. **Reglas determinísticas (R1–R8):**
+   - **R1 Deduplicación de películas:** agrupa por título normalizado (sin tildes, minúsculas y espacios colapsados), año parseado e `imdb.id` (fusionando documentos sin `imdb.id` solo si el grupo es inequívoco), conserva el registro más completo y construye el mapa `oldId → canonicalId`.
+   - **R2 Años y duraciones:** recupera años de 4 dígitos en strings corruptos (ej. `"2015è"`, `"circa 2013"`) y normaliza duraciones (`"120 min"`, `"1h 30m"`; valores negativos o inválidos pasan a `null`).
+   - **R3 Géneros:** convierte strings delimitados (`"Action, Drama"`) en arreglos limpios sin duplicados.
+   - **R4 Ratings IMDb y títulos:** normaliza `imdb.rating` (`0..10`), `imdb.votes` (enteros sin comas) y espacios sobrantes en títulos.
+   - **R5 Purga de spam:** descarta reseñas vacías o textos basura (`...`, `n/a`, `???`, `1234`, `none`, `ok`, `no comment`, `idk`, `asdf`, `movie`, `asdfghjkl`, `test`) antes de llamar al LLM.
+   - **R6 Fechas:** normaliza `reviews.date` (ISO, epoch en ms, `dd/mm/yyyy` y `mm/dd/yyyy`) y `movies.lastupdated` a `ISODate`, dejando en `null` las no parseables (`"yesterday"`, `"circa 2023"`).
+   - **R7 Integridad referencial:** remapea `movie_id` con el diccionario de R1 y elimina reseñas huérfanas.
+   - **Anonimización y R8 colisiones de votos:** convierte `usr_0000` en `user_id: ""` (conservando reseñas anónimas sin deduplicarlas) y, para usuarios reales repetidos sobre la misma película, conserva la reseña más reciente.
+
+2. **Imputación semántica con Gemini (`Vercel AI SDK` + `Zod`):**
+   - Los ratings en texto válidos (`"1".."5"`) se convierten a entero sin gastar tokens (`RATING_CAST`).
+   - Las reseñas sobrevivientes con rating `null`, fuera de rango (`-1`, `0`, `6`, `10`, `100`, `999`) o no numérico se envían a Gemini en lotes secuenciales de 25 con `generateObject`, pidiendo `{ reviewId, rating: 1..5, justification }` a partir del texto en inglés de la reseña.
+   - Incluye *guardrails* estrictos (descarta IDs ajenos al lote o ratings fuera de `1..5`), reintentos con backoff exponencial y *circuit breaker* tras 3 lotes fallidos consecutivos. Cada imputación queda marcada con `source: "LLM_IMPUTED"` y auditada con su comentario original y justificación en español.
+
+### Curación sin clave de Gemini
 
 Sin `GEMINI_API_KEY`, la curación finaliza igual, pero las reseñas sin una calificación válida quedan fuera de `reviews_clean` (siguen en la colección cruda `reviews`). El agente no vuelve a curar en arranques posteriores: para imputarlas, configurar la clave en `.env` y reinicializar con:
 
@@ -10,6 +110,17 @@ docker compose up --build
 ```
 
 `down -v` borra los volúmenes de MongoDB y RabbitMQ.
+
+---
+
+## Ruta oculta de auditoría (`/audit`)
+
+El frontend implementa la vista especializada **`/audit`** (http://localhost:3000/audit), **sin ningún enlace desde la barra de navegación, menú de usuario ni otras páginas públicas**, para que la cátedra pueda auditar el saneamiento directamente por URL:
+
+- **Resumen macro (`Query.auditSummary`):** comparativa de volumen antes y después (`moviesInitial`/`moviesFinal`, `reviewsInitial`/`reviewsFinal`), estado del sistema y tarjetas KPI interactivas con todas las categorías de anomalías saneadas (destacando las imputaciones de Gemini LLM).
+- **Detalle fila por fila (`Query.auditDetails`):** tabla paginada y filtrable por las 12 categorías de auditoría (`MOVIE_DEDUP`, `YEAR_RUNTIME`, `GENRES`, `IMDB_TITLE`, `SPAM_REVIEW`, `DATE`, `ORPHAN_REVIEW`, `DUPLICATE_VOTE`, `RATING_CAST`, `USER_ANONYMIZED`, `RATING_LLM`, `RATING_UNRESOLVED`), mostrando entidad, ID, valor anterior, valor posterior (resaltando tipos y espacios limpiados) y la regla aplicada o justificación en español emitida por Gemini. Nunca se expone `user_email`.
+
+---
 
 ## Motor de recomendaciones
 
@@ -72,3 +183,12 @@ Durante el reentrenamiento posterior a un voto (~2 s), el p95 es de 50 ms, con p
 - La calidad IMDb solo reordena similares entre películas muy votadas, porque `m` es alto (33.258 votos).
 - La construcción completa llega a unos 470 MB de memoria.
 - La primera compilación de la imagen tarda varios minutos (`scikit-surprise` se compila).
+
+---
+
+## Integraciones con LLM en el frontend
+
+Todas las llamadas al LLM se ejecutan en el backend (`graphql-api` usando Vercel AI SDK + Gemini), sin exponer claves API en el navegador:
+
+- **Traducción dinámica multilingüe (`Query.translateMovie`):** desde la ficha de cualquier película se puede traducir al **español, portugués, francés, italiano o alemán** tanto la sinopsis (`plot` / `fullplot`) como las reseñas paginadas de la comunidad, preservando el título original de la película y los nombres propios de actores, directores y personajes. El resultado se cachea en sesión por idioma y página, con botón para volver al texto original en cualquier momento.
+- **Asistente cinéfilo conversacional (`Mutation.askCinephile`):** panel lateral accesible desde el botón flotante en la interfaz. Acepta consultas en lenguaje natural con historial de conversación y opera en tres pasos: interpreta el pedido en un plan de búsqueda estructurado, recupera candidatas reales del catálogo en MongoDB (consultando además al `recommender` cuando el usuario pide títulos similares a una película que ya vio y considerando su historial reciente) y redacta la respuesta en español devolviendo tarjetas navegables hacia las fichas del catálogo.

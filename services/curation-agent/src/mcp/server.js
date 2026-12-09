@@ -86,12 +86,16 @@ async function getDb() {
 }
 
 async function createIndexes(db) {
-  await db
-    .collection('movies_clean')
-    .createIndexes([{ key: { title: 1 } }, { key: { year: 1 } }, { key: { genres: 1 } }]);
+  await db.collection('movies_clean').createIndexes([
+    { key: { title: 1 } },
+    { key: { year: 1 } },
+    { key: { genres: 1 } },
+    { key: { 'imdb.votes': -1 } },
+    { key: { 'imdb.rating': -1 } },
+  ]);
   await db.collection('reviews_clean').createIndexes([
-    { key: { movie_id: 1 } },
-    { key: { user_id: 1 } },
+    { key: { movie_id: 1, date: -1 } },
+    { key: { user_id: 1, date: -1 } },
     // Parcial: las reseñas anónimas (user_id vacío) pueden repetir película
     {
       key: { user_id: 1, movie_id: 1 },
@@ -99,7 +103,7 @@ async function createIndexes(db) {
       partialFilterExpression: { user_id: { $type: 'string', $gt: '' } },
     },
   ]);
-  await db.collection('audit_details').createIndex({ category: 1 });
+  await db.collection('audit_details').createIndex({ category: 1, _id: -1 });
 }
 
 const server = new McpServer({ name: 'curation-mongo', version: '1.0.0' });
